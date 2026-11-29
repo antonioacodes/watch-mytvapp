@@ -5,6 +5,7 @@ import './styles.css'
 import './renew.css'
 import './tizen-home.css'
 import './watch-pages.css'
+import './sports-home.css'
 import TizenHome from './tizen-home.jsx'
 import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, SportsWorkspace } from './workspace.jsx'
 
@@ -89,7 +90,7 @@ function Watch({ token, account, logout }) {
   const navigate = next => { if ((next === 'movie' || next === 'series') && next !== section) setMediaSelection(null); if (next === 'sport' && next !== section) setSportSelection(null); setSection(next) }
   const toggleFavorite = channel => setFavorites(current => { const has = current.some(item => String(item.id) === String(channel.id)); const next = has ? current.filter(item => String(item.id) !== String(channel.id)) : [channel, ...current]; localStorage.setItem(`mytv_watch_favorites_${account.id}`, JSON.stringify(next)); return next })
   const openSportChannel = id => { const channel = channels.find(item => String(item.id) === String(id)); if (channel) selectChannel(channel); else setSection('live') }
-  if (section === 'home') return <TizenHome account={account} home={home} channels={channels} categories={categories} activeCategory={category} heroIndex={heroIndex} setHeroIndex={setHeroIndex} setSection={setSection} setCategory={setCategory} setSelected={selectChannel} favorites={favorites} toggleFavorite={toggleFavorite} logout={logout} />
+  if (section === 'home') return <TizenHome account={account} home={home} channels={channels} sports={sports} categories={categories} activeCategory={category} heroIndex={heroIndex} setHeroIndex={setHeroIndex} setSection={setSection} setCategory={setCategory} setSelected={selectChannel} favorites={favorites} toggleFavorite={toggleFavorite} logout={logout} />
   if (section === 'live') return <LiveWorkspace account={account} token={token} logout={logout} channels={channels} categories={categories} category={category} setCategory={setCategory} selected={selected} select={selectChannel} section={section} setSection={navigate} toggleFavorite={toggleFavorite} favorites={favorites} />
   if (section === 'favorite') return <FavoritesWorkspace account={account} logout={logout} favorites={favorites} section={section} setSection={navigate} onOpenChannel={selectChannel} />
   if (section === 'sport') return <SportsWorkspace key={sportSelection?.id || 'sports'} account={account} token={token} logout={logout} sports={sports} channels={channels} section={section} setSection={navigate} initialMatch={sportSelection} />
