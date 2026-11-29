@@ -1,0 +1,58 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import Hls from 'hls.js'
+
+const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
+const nav = [['search', 'Buscar'], ['home', 'Início'], ['favorite', 'Favoritos'], ['sport', 'Esportes'], ['live', 'TV ao vivo'], ['movie', 'Filmes'], ['series', 'Séries'], ['settings', 'Configurações']]
+const glyph = key => ({ search: '⌕', home: '⌂', favorite: '♡', sport: '◌', live: '▣', movie: '▷', series: '≡', settings: '⚙', logout: '↗' }[key] || '•')
+const clean = value => String(value || '').trim()
+const rank = (query, value) => { const text = clean(value).toLocaleLowerCase('pt-BR'); const needle = clean(query).toLocaleLowerCase('pt-BR'); if (!needle) return 9; if (text === needle) return 0; if (text.startsWith(needle)) return 1; return text.includes(needle) ? 2 : 99 }
+
+export function TizenShell({ account, section, setSection, logout, children, backdrop = '' }) {
+  return <main className="tizen-shell watch-unified"><div className="tizen-backdrop" style={backdrop ? { backgroundImage: `url(${backdrop})` } : undefined} /><div className="tizen-shade" /><aside className="tizen-sidebar"><a className="tizen-brand" href="https://mytvapp.com.br"><img src="https://mytvapp.com.br/assets/mytv-logo.png" alt="MyTV" /></a>{nav.map(([key, label]) => <button key={key} className={section === key ? 'active' : ''} onClick={() => setSection(key)}><span>{glyph(key)}</span><b>{label}</b></button>)}<button className="tizen-exit" onClick={logout}><span>{glyph('logout')}</span><b>Sair</b></button></aside><section className="tizen-content workspace-content"><header className="workspace-head"><div><p>MYTV WATCH</p><h1>{({ search: 'Buscar', favorite: 'Favoritos', sport: 'Esportes', live: 'TV ao vivo', movie: 'Filmes', series: 'Séries', settings: 'Configurações' })[section] || ''}</h1></div><div><b>Olá, {account?.name?.split(' ')[0] || 'cliente'}</b><small>Sua conta está ativa</small></div></header>{children}</section></main>
+}
+
+function StreamVideo({ channel }) {
+  const ref = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [index, setIndex] = useState(0)
+  const sources = useMemo(() => (channel?.streams || []).filter(source => source?.url && source.is_working !== false).sort((a, b) => (a.availability_rank || 0) - (b.availability_rank || 0) || (a.effective_priority || 0) - (b.effective_priority || 0)), [channel])
+  useEffect(() => { setIndex(0); setState('Preparando transmissão…') }, [channel?.id])
+  useEffect(() => { const video = ref.current; const source = sources[index]; if (!video || !source) { setState('Nenhuma fonte online está disponível para este canal.'); return undefined } let hls; let completed = false; const next = () => { if (completed) return; completed = true; if (index + 1 < sources.length) { setState(`Tentando outra fonte (${index + 2}/${sources.length})…`); setIndex(value => value + 1) } else setState('Não foi possível iniciar esta transmissão. Tente outro canal.') }; const ready = () => { if (completed) return; completed = true; setState(''); video.play().catch(() => {}) }
+    if (Hls.isSupported()) { hls = new Hls({ enableWorker: true, xhrSetup: xhr => Object.entries(source.headers || {}).forEach(([name, value]) => xhr.setRequestHeader(name, value)) }); hls.loadSource(source.url); hls.attachMedia(video); hls.on(Hls.Events.MANIFEST_PARSED, ready); hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) next() }) } else if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = source.url; video.onloadedmetadata = ready; video.onerror = next } else next()
+    return () => { hls?.destroy(); video.pause(); video.removeAttribute('src'); video.onerror = null }
+  }, [sources, index])
+  return <div className="watch-player"><video ref={ref} controls playsInline /><div className={state ? 'watch-player-state' : 'watch-player-state hidden'}>{state}</div></div>
+}
+
+function Epg({ channel }) {
+  const [epg, setEpg] = useState(null)
+  useEffect(() => { if (!channel?.id) return; const controller = new AbortController(); fetch(`${API}/get_epg.php?channel_id=${encodeURIComponent(channel.id)}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null).then(setEpg).catch(() => {}); return () => controller.abort() }, [channel?.id])
+  return <section className="watch-epg"><p>PROGRAMAÇÃO</p><h2>{epg?.now?.title || 'Programação não identificada'}</h2><span>Ao vivo agora</span><div>{epg?.next?.slice(0, 3).map(item => <small key={`${item.start}-${item.title}`}>Depois · {item.title}</small>) || <small>Próxima programação indisponível</small>}</div></section>
+}
+
+function ChannelList({ channels, category, setCategory, categories, selected, select }) {
+  const visible = channels.filter(channel => category === 'Todos' || (channel.categories || []).includes(category))
+  return <aside className="watch-channel-list"><div className="watch-category-tabs">{categories.map(item => <button key={item} onClick={() => setCategory(item)} className={item === category ? 'active' : ''}>{item}</button>)}</div><div className="watch-channel-scroll">{visible.map(channel => <button key={channel.id} onClick={() => select(channel)} className={String(selected?.id) === String(channel.id) ? 'selected' : ''}>{channel.logo ? <img src={channel.logo} alt="" /> : <i>{channel.name.slice(0, 2)}</i>}<span><b>{channel.name}</b><small>{channel.category || channel.categories?.[0] || 'Canal ao vivo'}</small></span><em>●</em></button>)}</div></aside>
+}
+
+export function LiveWorkspace({ account, token, logout, channels, categories, category, setCategory, selected, select, section, setSection }) {
+  const active = selected || channels[0]
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}>{active ? <section className="live-workspace"><div className="live-stage"><StreamVideo channel={active} /><div className="live-title"><span>● AO VIVO</span>{active.logo && <img src={active.logo} alt="" />}<h2>{active.name}</h2></div><Epg channel={active} /></div><ChannelList channels={channels} categories={categories} category={category} setCategory={setCategory} selected={active} select={select} /></section> : <div className="workspace-empty">Carregando canais…</div>}</TizenShell>
+}
+
+export function SportsWorkspace({ account, logout, sports, section, setSection, onOpenLive }) {
+  const groups = useMemo(() => sports.reduce((all, item) => { const key = item.sportCategory || item.sport || 'Outros esportes'; (all[key] ||= []).push(item); return all }, {}), [sports])
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}>{Object.keys(groups).length ? <div className="sports-groups">{Object.entries(groups).map(([sport, items]) => <section key={sport}><h2>{sport}</h2><div className="sports-row">{items.map(match => <button key={match.id || `${match.homeTeam}-${match.awayTeam}`} className="tizen-sport-card" onClick={() => onOpenLive(match.broadcastChannelId)} style={match.backgroundUrl ? { backgroundImage: `linear-gradient(0deg, rgba(3,7,16,.9), rgba(3,7,16,.12)),url(${match.backgroundUrl})` } : undefined}><div><span className={match.isLive ? 'red-live' : ''}>{match.isLive ? '● AO VIVO' : match.timeStr || 'EM BREVE'}</span><small>{match.leagueName || sport}</small></div><main><figure>{match.homeBadgeUrl && <img src={match.homeBadgeUrl} alt="" />}<b>{match.homeTeam}</b></figure><i>×</i><figure>{match.awayBadgeUrl && <img src={match.awayBadgeUrl} alt="" />}<b>{match.awayTeam}</b></figure></main></button>)}</div></section>)}</div> : <div className="workspace-empty">Não há eventos disponíveis neste momento.</div>}</TizenShell>
+}
+
+function MediaCard({ item }) { const title = item.title || item.name || 'Título não disponível'; const imdb = item.imdb_rating || item.imdbRating || item.ratings?.imdb || item.vote_average; return <button className="watch-media-card"><img src={item.poster_thumb_url || item.poster_url || item.poster_path || ''} alt="" /><b>{title}</b><small>{imdb ? `IMDb ${Number(imdb).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}` : 'IMDb —'}</small></button> }
+export function MediaWorkspace({ account, logout, catalog, type, section, setSection }) {
+  const collections = Object.entries(type === 'series' ? catalog?.series || {} : catalog?.movies || {}); const heroItem = collections[0]?.[1]?.[0]; const heroImage = heroItem?.backdrop_url || heroItem?.backdrop_path || heroItem?.poster_url
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={heroImage}><section className="media-hero"><p>{type === 'series' ? 'SÉRIES' : 'FILMES'}</p><h2>{heroItem?.title || heroItem?.name || 'Um título para cada momento.'}</h2><span>{heroItem?.overview || 'Descubra seu próximo conteúdo favorito no catálogo MyTV.'}</span>{heroItem && <b>{heroItem.imdb_rating || heroItem.vote_average ? `IMDb ${heroItem.imdb_rating || heroItem.vote_average}` : 'Catálogo MyTV'}</b>}</section><div className="media-rows">{collections.slice(0, 8).map(([title, items]) => <section key={title}><h2>{title.replaceAll('_', ' ')}</h2><div>{items.slice(0, 20).map(item => <MediaCard item={item} key={item.id || `${title}-${item.title}`} />)}</div></section>)}</div></TizenShell>
+}
+
+export function SearchWorkspace({ account, logout, channels, sports, catalog, section, setSection, onOpenChannel }) {
+  const [query, setQuery] = useState(''); const normalized = clean(query); const media = useMemo(() => ({ Filmes: Object.values(catalog?.movies || {}).flat(), Séries: Object.values(catalog?.series || {}).flat() }), [catalog]); const byRank = list => list.filter(item => rank(normalized, item.name || item.title || item.homeTeam || '') < 99).sort((a, b) => rank(normalized, a.name || a.title || a.homeTeam) - rank(normalized, b.name || b.title || b.homeTeam))
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className="watch-search"><label><span>⌕</span><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Filmes, séries, canais, esportes e programas" /></label>{normalized && <div className="search-results"><ResultGroup title="Canais de TV" items={byRank(channels)} render={channel => <button onClick={() => onOpenChannel(channel)}>{channel.logo && <img src={channel.logo} alt="" />}<b>{channel.name}</b><small>{channel.category || 'TV ao vivo'}</small></button>} /><ResultGroup title="Esportes" items={byRank(sports)} render={match => <button><b>{match.homeTeam} × {match.awayTeam}</b><small>{match.leagueName}</small></button>} />{Object.entries(media).map(([title, items]) => <ResultGroup key={title} title={title} items={byRank(items)} render={item => <MediaCard item={item} />} />)}</div>}</section></TizenShell>
+}
+function ResultGroup({ title, items, render }) { return items.length ? <section><h2>{title}</h2><div>{items.slice(0, 16).map((item, index) => <span key={item.id || item.name || index}>{render(item)}</span>)}</div></section> : null }
+
+export function FavoritesWorkspace({ account, logout, favorites, section, setSection, onOpenChannel }) { return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className="favorites-workspace"><h2>Seus canais favoritos</h2>{favorites.length ? <div>{favorites.map(channel => <button key={channel.id} onClick={() => onOpenChannel(channel)}>{channel.logo && <img src={channel.logo} alt="" />}<b>{channel.name}</b></button>)}</div> : <p>Favorite canais na Home para encontrá-los aqui.</p>}</section></TizenShell> }
