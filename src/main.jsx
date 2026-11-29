@@ -6,6 +6,7 @@ import './renew.css'
 import './tizen-home.css'
 import './watch-pages.css'
 import './sports-home.css'
+import './mobile-tuning.css'
 import TizenHome from './tizen-home.jsx'
 import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, SportsWorkspace } from './workspace.jsx'
 
