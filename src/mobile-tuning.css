@@ -1,0 +1,14 @@
+@media(max-width:760px){
+  .tizen-top{justify-content:center!important;text-align:center;font-size:12px}
+  .tizen-hero{min-height:280px!important}
+  .tizen-hero h1{font-size:clamp(30px,9vw,42px)!important;line-height:1}
+  .tizen-hero>span{font-size:13px;line-height:1.4}
+  .tizen-hero>button{margin-top:15px;padding:9px 14px;font-size:11px}
+  .tizen-features button{align-content:center!important;text-align:left}
+  .tizen-categories button{padding:5px 9px;font-size:10px}
+  .watch-epg h2{font-size:17px}.watch-epg div{font-size:11px}
+  .tizen-platforms,.tizen-features,.tizen-channel-row,.tizen-categories,.sports-row,.sports-filter,.episode-list,.season-tabs{scrollbar-width:none;-ms-overflow-style:none}
+  .tizen-platforms::-webkit-scrollbar,.tizen-features::-webkit-scrollbar,.tizen-channel-row::-webkit-scrollbar,.tizen-categories::-webkit-scrollbar,.sports-row::-webkit-scrollbar,.sports-filter::-webkit-scrollbar,.episode-list::-webkit-scrollbar,.season-tabs::-webkit-scrollbar{display:none}
+  .sports-row{overflow-x:auto;padding-bottom:8px}
+  .mobile-bottom-nav>button.home{width:62px;height:62px;transform:translateY(-8px)!important}
+}
