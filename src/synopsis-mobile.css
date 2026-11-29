@@ -1,0 +1,26 @@
+@media (max-width: 760px) {
+  .media-details-hero > p.synopsis-collapsed {
+    position: relative;
+    max-height: 5.1em;
+    overflow: hidden;
+  }
+  .media-details-hero > p.synopsis-collapsed::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2.6em;
+    background: linear-gradient(transparent, #05070d);
+    pointer-events: none;
+  }
+  .synopsis-toggle {
+    width: max-content;
+    border: 0;
+    background: transparent;
+    color: #3bdbfa;
+    padding: 2px 0;
+    font-weight: 800;
+    font-size: 13px;
+  }
+}
