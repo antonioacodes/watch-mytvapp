@@ -1,4 +1,6 @@
 .tizen-shell:has(.sports-player) .tizen-backdrop{opacity:.18!important}
+.tizen-shell:has(.sports-groups),.tizen-shell:has(.sports-player){min-height:100%;background:#05070d url('https://acodes.pro/mytv_backend/assets/footballwallpaper.png') center/cover fixed}
+.tizen-shell:has(.sports-groups) .tizen-backdrop,.tizen-shell:has(.sports-player) .tizen-backdrop{position:fixed;inset:0;min-height:100vh;opacity:.26!important}
 .sports-home-hero{max-width:940px;display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.7fr);align-items:center;gap:44px}
 .hero-teams{display:grid;grid-template-columns:1fr 25px 1fr;align-items:center;text-align:center;gap:10px}
 .hero-teams figure{margin:0;display:grid;justify-items:center;gap:9px}
