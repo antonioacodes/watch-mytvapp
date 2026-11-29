@@ -32,3 +32,4 @@
 
 /* Episódios ficam em uma única faixa horizontal, com navegação por rolagem. */
 .episode-list{display:flex;grid-template-columns:none;gap:12px;overflow-x:auto;overflow-y:hidden;padding:3px 2px 12px;scroll-snap-type:x proximity;scrollbar-width:thin}.episode-list>button{flex:0 0 min(360px,82vw);scroll-snap-align:start}
+.episode-list.is-loading{position:relative;min-height:114px;pointer-events:none}.episode-list.is-loading:after{content:"";position:absolute;inset:0;z-index:2;background:#071018c7}.episode-list.is-loading:before{content:"";position:absolute;z-index:3;left:50%;top:50%;width:30px;height:30px;margin:-15px;border:3px solid #ffffff30;border-top-color:#3bdbfa;border-radius:50%;animation:player-spin .7s linear infinite}
