@@ -160,6 +160,7 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
   const card = (row, progress = null) => {
     const item = findMedia(row)
     if (!item) return <span className="favorites-media-loading" key={mediaKey(row)}>Carregando…</span>
+    if (!progress) return <MediaCard key={mediaKey(row)} item={item} onOpen={onOpenMedia} />
     const ratio = progress?.duration_seconds ? Math.min(100, Number(progress.position_seconds || 0) / Number(progress.duration_seconds) * 100) : 0
     const remaining = progress?.duration_seconds ? Math.max(0, Math.ceil((Number(progress.duration_seconds) - Number(progress.position_seconds || 0)) / 60)) : null
     const episode = row.media_type === 'tv' && progress ? `T${progress.season_number} E${progress.episode_number} · ` : ''
