@@ -7,6 +7,7 @@ import './tizen-home.css'
 import './watch-pages.css'
 import './sports-home.css'
 import './mobile-tuning.css'
+import './home-hero-fix.css'
 import TizenHome from './tizen-home.jsx'
 import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, SportsWorkspace } from './workspace.jsx'
 
