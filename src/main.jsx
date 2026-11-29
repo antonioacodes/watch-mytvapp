@@ -8,6 +8,7 @@ import './watch-pages.css'
 import './sports-home.css'
 import './mobile-tuning.css'
 import './home-hero-fix.css'
+import './synopsis-mobile.css'
 import TizenHome from './tizen-home.jsx'
 import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, SportsWorkspace } from './workspace.jsx'
 
