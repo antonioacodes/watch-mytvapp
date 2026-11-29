@@ -1,0 +1,11 @@
+import { Icon, TizenShell } from './workspace.jsx'
+
+const displayDate = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR') : 'Não informado'
+
+export default function SettingsWorkspace({ account, logout, section, setSection }) {
+  const expiry = account?.expires_at ? new Date(`${account.expires_at}T12:00:00`) : null
+  const days = expiry ? Math.ceil((expiry.getTime() - Date.now()) / 86400000) : null
+  const tone = days === null || days > 10 ? 'safe' : days > 4 ? 'warning' : 'danger'
+  const device = /iPhone|iPad/i.test(navigator.userAgent) ? 'Apple' : /Android/i.test(navigator.userAgent) ? 'Android' : 'Navegador'
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className="account-settings"><header><p>MINHA CONTA</p><h2>MyTV</h2><span className={`account-expiry ${tone}`}>{days === null ? `Vencimento: ${displayDate(account?.expires_at)}` : days < 0 ? 'Assinatura vencida' : `Vence em ${days} dia${days === 1 ? '' : 's'}`}</span></header><div className="account-settings-grid"><article><small>IDENTIFICAÇÃO</small><b>#{account?.id || '—'}</b><span>Conta MyTV</span></article><article><small>DISPOSITIVO ATUAL</small><b>{device}</b><span>Este acesso fica salvo neste dispositivo.</span></article><article><small>E-MAIL</small><b>{account?.email || 'Não informado'}</b><button disabled>Alterar e-mail</button></article><article><small>TELEFONE</small><b>{account?.phone || 'Não informado'}</b><button disabled>Alterar telefone</button></article><article><small>SENHA</small><b>••••••••</b><button disabled>Mudar senha</button></article><article><small>PLANO</small><b>{account?.plan_name || 'Assinatura MyTV'}</b><span>Vencimento em {displayDate(account?.expires_at)}</span></article></div><p className="account-lock">Dados de contato ficam protegidos nos primeiros 15 dias após a vinculação. Depois desse período, as alterações serão liberadas a cada 15 dias.</p><section className="account-actions"><a href="https://mytvapp.com.br/#planos"><Icon name="settings" /> Ver planos, renovar ou fazer upgrade</a><button onClick={() => alert('O suporte será disponibilizado em breve.')}>Suporte</button><button onClick={() => alert('O canal de feedback será disponibilizado em breve.')}>Reporte e feedback</button></section></section></TizenShell>
+}
