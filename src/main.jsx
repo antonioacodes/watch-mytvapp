@@ -14,6 +14,7 @@ import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, Spo
 import SettingsWorkspace from './settings-workspace.jsx'
 import './account-settings.css'
 import './icon-family.css'
+import './favorites-media.css'
 
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const sessionKey = 'mytv_watch_token'
@@ -98,7 +99,7 @@ function Watch({ token, account, logout }) {
   const openSportChannel = id => { const channel = channels.find(item => String(item.id) === String(id)); if (channel) selectChannel(channel); else setSection('live') }
   if (section === 'home') return <TizenHome account={account} home={home} channels={channels} sports={sports} categories={categories} activeCategory={category} heroIndex={heroIndex} setHeroIndex={setHeroIndex} setSection={setSection} setCategory={setCategory} setSelected={selectChannel} favorites={favorites} toggleFavorite={toggleFavorite} logout={logout} />
   if (section === 'live') return <LiveWorkspace account={account} token={token} logout={logout} channels={channels} categories={categories} category={category} setCategory={setCategory} selected={selected} select={selectChannel} section={section} setSection={navigate} toggleFavorite={toggleFavorite} favorites={favorites} />
-  if (section === 'favorite') return <FavoritesWorkspace account={account} logout={logout} favorites={favorites} section={section} setSection={navigate} onOpenChannel={selectChannel} />
+  if (section === 'favorite') return <FavoritesWorkspace account={account} token={token} logout={logout} favorites={favorites} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} />
   if (section === 'sport') return <SportsWorkspace key={sportSelection?.id || 'sports'} account={account} token={token} logout={logout} sports={sports} channels={channels} section={section} setSection={navigate} initialMatch={sportSelection} />
   if (section === 'movie' || section === 'series') return <MediaWorkspace key={`${section}-${mediaSelection?.id || 'catalog'}`} account={account} token={token} logout={logout} catalog={catalog} type={section === 'movie' ? 'movies' : 'series'} section={section} setSection={navigate} initialItem={mediaSelection} />
   if (section === 'search') return <SearchWorkspace account={account} logout={logout} channels={channels} sports={sports} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} onOpenSport={openSport} />
@@ -116,6 +117,7 @@ function Renew({ token, logout, overlay = false }) {
 
 function App() {
   const [token, setToken] = useState(() => localStorage.getItem(sessionKey) || sessionStorage.getItem(sessionKey) || ''); const [account, setAccount] = useState(null); const [state, setState] = useState(token ? 'checking' : 'login')
+  useEffect(() => { fetch(`${API}/site_branding.php`).then(response => response.ok ? response.json() : null).then(data => { const branding = data?.branding; if (!branding) return; document.title = branding.site_title || branding.app_name || 'MyTV'; const description = document.querySelector('meta[name="description"]'); if (description && branding.seo_description) description.content = branding.seo_description; if (branding.favicon_url) { let icon = document.querySelector('link[rel="icon"]'); if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.append(icon) } icon.href = branding.favicon_url } }).catch(() => {}) }, [])
   const logout = () => { localStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey); setToken(''); setAccount(null); setState('login') }
   useEffect(() => { if (token && !localStorage.getItem(sessionKey)) { localStorage.setItem(sessionKey, token); sessionStorage.removeItem(sessionKey) } }, [token])
   useEffect(() => { const ticket = new URLSearchParams(location.search).get('handoff'); if (!ticket || token) return; request({ action: 'consume_handoff', ticket }).then(data => { localStorage.setItem(sessionKey, data.token); setToken(data.token); setAccount(data.account); setState(data.account.can_watch ? 'watch' : 'renew'); history.replaceState({}, '', '/') }).catch(() => history.replaceState({}, '', '/')) }, [])
