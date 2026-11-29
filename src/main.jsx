@@ -11,6 +11,8 @@ import './home-hero-fix.css'
 import './synopsis-mobile.css'
 import TizenHome from './tizen-home.jsx'
 import { FavoritesWorkspace, LiveWorkspace, MediaWorkspace, SearchWorkspace, SportsWorkspace } from './workspace.jsx'
+import SettingsWorkspace from './settings-workspace.jsx'
+import './account-settings.css'
 
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const sessionKey = 'mytv_watch_token'
@@ -99,7 +101,7 @@ function Watch({ token, account, logout }) {
   if (section === 'sport') return <SportsWorkspace key={sportSelection?.id || 'sports'} account={account} token={token} logout={logout} sports={sports} channels={channels} section={section} setSection={navigate} initialMatch={sportSelection} />
   if (section === 'movie' || section === 'series') return <MediaWorkspace key={`${section}-${mediaSelection?.id || 'catalog'}`} account={account} token={token} logout={logout} catalog={catalog} type={section === 'movie' ? 'movies' : 'series'} section={section} setSection={navigate} initialItem={mediaSelection} />
   if (section === 'search') return <SearchWorkspace account={account} logout={logout} channels={channels} sports={sports} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} onOpenSport={openSport} />
-  return <FavoritesWorkspace account={account} logout={logout} favorites={[]} section="settings" setSection={setSection} onOpenChannel={selectChannel} />
+  return <SettingsWorkspace account={account} logout={logout} section="settings" setSection={navigate} />
 }
 
 function Renew({ token, logout, overlay = false }) {
