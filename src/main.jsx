@@ -22,17 +22,37 @@ async function accountRequest(body, token) {
 function Logo() { return <a className="brand" href="https://mytvapp.com.br" aria-label="MyTV"><img src="https://mytvapp.com.br/assets/mytv-logo.png" alt="MyTV" /><span>WATCH</span></a> }
 
 function Login({ onToken }) {
-  const [id, setId] = useState('')
-  const [password, setPassword] = useState('')
+  const [id, setId] = useState(''); const [step, setStep] = useState('id'); const [account, setAccount] = useState(null)
+  const [password, setPassword] = useState(''); const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [phone, setPhone] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const submit = async (event) => {
+  const identify = async (event) => {
+    event.preventDefault(); setError(''); setLoading(true)
+    try {
+      const data = await accountRequest({ action: 'lookup', account_id: id })
+      setAccount(data)
+      setStep(data.needs_completion ? 'profile' : 'password')
+    }
+    catch (reason) { setError(reason.message) }
+    finally { setLoading(false) }
+  }
+  const login = async (event) => {
     event.preventDefault(); setError(''); setLoading(true)
     try { const data = await accountRequest({ action: 'login', account_id: id, password }); onToken(data.token) }
     catch (reason) { setError(reason.message) }
     finally { setLoading(false) }
   }
+  const complete = async (event) => {
+    event.preventDefault(); setError(''); setLoading(true)
+    try {
+      const data = await accountRequest({ action: 'complete_profile', account_id: id, name, email, phone, ...(account?.has_password ? { current_password: password } : { password }) })
+      onToken(data.token)
+    } catch (reason) { setError(reason.message) }
+    finally { setLoading(false) }
+  }
+  const reset = () => { setStep('id'); setPassword(''); setError(''); setAccount(null) }
   return <main className="auth-shell"><section className="auth-copy"><Logo /><p className="eyebrow">MYTV NO NAVEGADOR</p><h1>A sua tela.<br /><em>Onde você estiver.</em></h1><p>Entre com o mesmo ID e senha usados na sua conta MyTV para assistir ao vivo, filmes, séries e esportes.</p><div className="auth-orbs" /></section><section className="login-card"><span className="lock">{icon('lock')}</span><h2>Entrar na MyTV</h2><p>Use o ID mostrado na sua TV.</p><form onSubmit={submit}><label>ID MyTV<input value={id} onChange={(event) => setId(event.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="Ex.: 12345678" autoFocus /></label><label>Senha<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Sua senha" /></label>{error && <div className="form-error">{error}</div>}<button className="primary full" disabled={loading}>{loading ? 'Entrando…' : 'Entrar e assistir'} <b>→</b></button></form><div className="auth-links"><a href="https://mytvapp.com.br/minha-conta">Não tenho senha / completar cadastro</a><a href="https://mytvapp.com.br/#planos">Ainda não sou cliente</a></div></section></main>
+  return <main className="auth-shell"><section className="auth-copy"><Logo /><p className="eyebrow">MYTV NO NAVEGADOR</p><h1>A sua tela.<br /><em>Onde você estiver.</em></h1><p>Entre com o mesmo ID da sua TV. Nós pediremos somente os dados necessários para concluir seu acesso.</p><div className="auth-orbs" /></section><section className="login-card"><span className="lock">{icon('lock')}</span><h2>{step === 'id' ? 'Qual é o seu ID?' : step === 'password' ? 'Confirme sua senha' : account?.has_password ? 'Complete seu cadastro' : 'Crie sua senha'}</h2><p>{step === 'id' ? 'Ele aparece nas configurações do aplicativo na sua TV.' : `ID MyTV #${id}`}</p>{step === 'id' && <form onSubmit={identify}><label>ID MyTV<input value={id} onChange={(event) => setId(event.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="Ex.: 12345678" autoFocus /></label>{error && <div className="form-error">{error}</div>}<button className="primary full" disabled={loading}>{loading ? 'Verificando…' : 'Avançar'} <b>→</b></button></form>}{step === 'password' && <form onSubmit={login}><label>Senha<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Sua senha" autoFocus /></label>{error && <div className="form-error">{error}</div>}<button className="primary full" disabled={loading}>{loading ? 'Entrando…' : 'Entrar e assistir'} <b>→</b></button><button className="back-link" type="button" onClick={reset}>← Usar outro ID</button></form>}{step === 'profile' && <form onSubmit={complete}>{account?.has_password && <label>Senha atual<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Confirme para continuar" autoFocus /></label>}<label>Nome completo<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Como podemos chamar você?" autoFocus={!account?.has_password} /></label><label>E-mail<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" placeholder="voce@email.com" /></label><label>Telefone com DDD<input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel" placeholder="(00) 00000-0000" /></label>{!account?.has_password && <label>Crie uma senha<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Pelo menos 8 caracteres" /></label>}{error && <div className="form-error">{error}</div>}<button className="primary full" disabled={loading}>{loading ? 'Salvando…' : 'Concluir e assistir'} <b>→</b></button><button className="back-link" type="button" onClick={reset}>← Usar outro ID</button></form>}<div className="auth-links"><a href="https://mytvapp.com.br/#planos">Ainda não sou cliente</a></div></section></main>
 }
 
 function VideoPlayer({ channel, onClose }) {
@@ -63,6 +83,15 @@ function Watch({ token, account, onLogout }) {
       .finally(() => setLoading(false))
     return () => controller.abort()
   }, [token])
+  // Mantém o navegador validando a posse da sessão. Assim, quando a mesma
+  // conta entrar em outro dispositivo, esta tela retorna ao login sem deixar
+  // uma reprodução anterior ativa indefinidamente.
+  useEffect(() => {
+    const verify = () => accountRequest({ action: 'me' }, token).catch(() => onLogout())
+    const interval = window.setInterval(verify, 45000)
+    window.addEventListener('focus', verify)
+    return () => { window.clearInterval(interval); window.removeEventListener('focus', verify) }
+  }, [token, onLogout])
   const categories = useMemo(() => ['Todos', ...new Set(channels.flatMap(channel => channel.categories || []))], [channels])
   const [category, setCategory] = useState('Todos')
   const displayed = useMemo(() => channels.filter(channel => (category === 'Todos' || (channel.categories || []).includes(category)) && channel.name.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR'))), [channels, category, query])
