@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Icon } from './workspace.jsx'
+import { Heart, Icon } from './workspace.jsx'
 
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const platformLogos = [
@@ -18,7 +18,7 @@ function ChannelCard({ channel, onPlay, isFavorite, onFavorite }) {
   const [epg, setEpg] = useState(null); const [loaded, setLoaded] = useState(false)
   const loadEpg = () => { if (loaded) return; setLoaded(true); fetch(`${API}/get_epg.php?channel_id=${encodeURIComponent(channel.id)}`).then(response => response.ok ? response.json() : null).then(setEpg).catch(() => {}) }
   const now = epg?.now?.title || 'Programação não identificada'; const next = epg?.next?.[0]?.title
-  return <article className="tizen-channel" onMouseEnter={loadEpg} onFocus={loadEpg}><button className="channel-play" onClick={() => onPlay(channel)}><span className="channel-logo">{channel.logo ? <img src={channel.logo} alt={channel.name} /> : <b>{channel.name}</b>}</span><span className="channel-details"><i>● AO VIVO</i><strong>{channel.name}</strong><small>{now}</small>{next && <small>Depois: {next}</small>}<em>Assistir</em></span></button><button className={isFavorite ? 'channel-favorite active' : 'channel-favorite'} aria-label="Favoritar canal" onClick={() => onFavorite(channel)}>♥</button></article>
+  return <article className="tizen-channel" onMouseEnter={loadEpg} onFocus={loadEpg}><button className="channel-play" onClick={() => onPlay(channel)}><span className="channel-logo">{channel.logo ? <img src={channel.logo} alt={channel.name} /> : <b>{channel.name}</b>}</span><span className="channel-details"><i>● AO VIVO</i><strong>{channel.name}</strong><small>{now}</small>{next && <small>Depois: {next}</small>}<em>Assistir</em></span></button><button className={isFavorite ? 'channel-favorite active' : 'channel-favorite'} aria-label="Favoritar canal" onClick={() => onFavorite(channel)}><Heart filled={isFavorite} /></button></article>
 }
 
 export default function TizenHome({ account, home, channels, categories, activeCategory, heroIndex, setHeroIndex, setSection, setCategory, setSelected, favorites, toggleFavorite, logout }) {
