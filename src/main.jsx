@@ -15,6 +15,7 @@ import SettingsWorkspace from './settings-workspace.jsx'
 import './account-settings.css'
 import './icon-family.css'
 import './favorites-media.css'
+import './ratings-tuning.css'
 
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const sessionKey = 'mytv_watch_token'
