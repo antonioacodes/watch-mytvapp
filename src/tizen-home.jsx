@@ -23,7 +23,7 @@ function AvailabilityInbox({ token, onOpenAlert }) {
   const [loading, setLoading] = useState(false)
 
   const loadAlerts = async () => {
-    const response = await fetch(\`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php\`, { headers: { Authorization: \`Bearer \${token}\` }, cache: 'no-store' })
+    const response = await fetch(`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
     return response.ok ? response.json() : { alerts: [] }
   }
   const refreshAlerts = async () => {
@@ -38,13 +38,13 @@ function AvailabilityInbox({ token, onOpenAlert }) {
           const params = new URLSearchParams({ imdb_id: alert.imdb_id, type: alert.media_type === 'tv' ? 'series' : 'movie' })
           if (Number(alert.season_number) > 0) params.set('season', alert.season_number)
           if (Number(alert.episode_number) > 0) params.set('episode', alert.episode_number)
-          const sourceResponse = await fetch(\`https://acodes.pro/mytv_backend/api/get_vod_sources.php?\${params}\`, { cache: 'no-store' })
+          const sourceResponse = await fetch(`https://acodes.pro/mytv_backend/api/get_vod_sources.php?${params}`, { cache: 'no-store' })
           const sourceData = sourceResponse.ok ? await sourceResponse.json() : null
           available = Array.isArray(sourceData?.streams) && sourceData.streams.length > 0
         } catch {}
-        await fetch(\`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php\`, {
+        await fetch(`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php`, {
           method: 'POST',
-          headers: { Authorization: \`Bearer \${token}\`, 'Content-Type': 'application/json' },
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'probe', media_type: alert.media_type, tmdb_id: alert.tmdb_id, season_number: alert.season_number, episode_number: alert.episode_number, available })
         }).catch(() => {})
       }))
@@ -53,9 +53,9 @@ function AvailabilityInbox({ token, onOpenAlert }) {
     } catch { setAlerts([]) } finally { setLoading(false) }
   }
   const openAlert = async alert => {
-    await fetch(\`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php\`, {
+    await fetch(`https://acodes.pro/mytv_backend/api/watch_availability_alerts.php`, {
       method: 'POST',
-      headers: { Authorization: \`Bearer \${token}\`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'read', media_type: alert.media_type, tmdb_id: alert.tmdb_id, season_number: alert.season_number, episode_number: alert.episode_number })
     }).catch(() => {})
     setAlerts(current => current.map(item => item === alert ? { ...item, read_at: new Date().toISOString() } : item))
@@ -74,7 +74,7 @@ function AvailabilityInbox({ token, onOpenAlert }) {
       <strong>Notificações</strong>
       {loading && <small>Atualizando…</small>}
       {!loading && notifications.length === 0 && <p>Nenhuma notificação nova.</p>}
-      {notifications.map(alert => <button type="button" className="availability-inbox-item" key={\`\${alert.media_type}-\${alert.tmdb_id}-\${alert.season_number}-\${alert.episode_number}\`} onClick={() => openAlert(alert)}>
+      {notifications.map(alert => <button type="button" className="availability-inbox-item" key={`${alert.media_type}-${alert.tmdb_id}-${alert.season_number}-${alert.episode_number}`} onClick={() => openAlert(alert)}>
         {alert.poster_url ? <img src={alert.poster_url} alt="" /> : <span className="availability-inbox-poster">▶</span>}
         <span><b>{alert.title}</b>{alert.season_number > 0 && <small>T{alert.season_number} · E{alert.episode_number}</small>}<em>Já está disponível para assistir.</em></span>
       </button>)}
