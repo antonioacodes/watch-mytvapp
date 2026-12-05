@@ -6,3 +6,10 @@
 .tizen-shade{z-index:0;background:linear-gradient(90deg,#040711f2 0%,#040711c9 34%,#0407116b 63%,#04071124 100%),linear-gradient(0deg,#080c15bf 0%,transparent 64%)}
 .tizen-content{z-index:1}
 @media(max-width:760px){.tizen-backdrop{opacity:.7;background-position:center center}.tizen-shade{background:linear-gradient(180deg,#04071155 0%,#040711a8 68%,#040711e8 100%)}}
+
+
+/* Preenchimento horizontal dos heroes de programação. */
+.tizen-backdrop{background-size:cover!important;background-repeat:no-repeat!important;background-position:center center!important;opacity:.9}
+.tizen-shade{background:linear-gradient(90deg,#040711ad 0%,#04071178 37%,#0407113d 68%,#04071120 100%),linear-gradient(0deg,#080c1594 0%,transparent 66%)}
+.tizen-hero>div:first-child{max-width:min(920px,72vw);padding:18px 22px 22px;border-radius:16px;background:linear-gradient(90deg,#04071166,#04071120);backdrop-filter:blur(1px)}
+@media(max-width:760px){.tizen-backdrop{background-size:cover!important;background-position:center center!important;opacity:.82}.tizen-shade{background:linear-gradient(180deg,#04071150 0%,#04071172 56%,#040711d9 100%)}.tizen-hero>div:first-child{max-width:100%;padding:14px 0 20px;background:linear-gradient(180deg,transparent,#04071158)}}
