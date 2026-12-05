@@ -25,3 +25,8 @@
   .tizen-hero>div:first-child>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
   .tizen-row{margin-top:18px}
 }
+
+
+/* Remove o painel visual do texto do hero. */
+.tizen-hero>div:first-child{padding:0;background:transparent!important;backdrop-filter:none}
+@media(max-width:760px){.tizen-hero>div:first-child{padding:0;background:transparent!important}}
