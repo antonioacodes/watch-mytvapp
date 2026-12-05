@@ -13,3 +13,15 @@
 .tizen-shade{background:linear-gradient(90deg,#040711ad 0%,#04071178 37%,#0407113d 68%,#04071120 100%),linear-gradient(0deg,#080c1594 0%,transparent 66%)}
 .tizen-hero>div:first-child{max-width:min(920px,72vw);padding:18px 22px 22px;border-radius:16px;background:linear-gradient(90deg,#04071166,#04071120);backdrop-filter:blur(1px)}
 @media(max-width:760px){.tizen-backdrop{background-size:cover!important;background-position:center center!important;opacity:.82}.tizen-shade{background:linear-gradient(180deg,#04071150 0%,#04071172 56%,#040711d9 100%)}.tizen-hero>div:first-child{max-width:100%;padding:14px 0 20px;background:linear-gradient(180deg,transparent,#04071158)}}
+
+
+/* Hero compacto para telas verticais. */
+@media(max-width:760px){
+  .tizen-shell{min-height:100svh}
+  .tizen-backdrop{inset:0;background-size:cover!important;background-position:center center!important}
+  .tizen-hero{min-height:clamp(250px,34svh,300px);padding:18px 0 14px;justify-content:flex-end}
+  .tizen-hero h1{font-size:clamp(32px,9vw,44px);line-height:1.02;margin:8px 0}
+  .tizen-hero>div:first-child{width:100%;max-width:100%}
+  .tizen-hero>div:first-child>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
+  .tizen-row{margin-top:18px}
+}
