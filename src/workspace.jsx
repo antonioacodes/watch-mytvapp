@@ -69,8 +69,17 @@ function SportsDetails({ fixtureId, match }) {
   const [lineups, setLineups] = useState([]); const [statistics, setStatistics] = useState([])
   useEffect(() => { if (!fixtureId) return; const controller = new AbortController(); const load = section => fetch(`${API}/get_sports_details.php?fixture_id=${encodeURIComponent(fixtureId)}&section=${section}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null).catch(() => null); Promise.all([load('lineups'), load('statistics')]).then(([lineupResult, statsResult]) => { setLineups(lineupResult?.data?.lineups || []); setStatistics(statsResult?.data?.teams || []) }); return () => controller.abort() }, [fixtureId])
   if (!fixtureId) return null
-  const logo = team => team.teamLogo || team.team_logo || (team.teamName === match?.homeTeam ? match?.homeBadgeUrl : team.teamName === match?.awayTeam ? match?.awayBadgeUrl : '')
-  const teamHeader = (team, formation = '') => <header className="sports-team-header">{logo(team) ? <img src={logo(team)} alt="" /> : null}<b>{team.teamName}</b>{formation ? <small>{formation}</small> : null}</header>
+  const normalizeTeam = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const teamName = team => team?.teamName || team?.team?.name || team?.name || ''
+  const logo = team => {
+    const name = normalizeTeam(teamName(team))
+    const home = normalizeTeam(match?.homeTeam)
+    const away = normalizeTeam(match?.awayTeam)
+    return team?.teamLogo || team?.team_logo || team?.team?.logo || team?.logo ||
+      (name && name === home ? match?.homeBadgeUrl : '') ||
+      (name && name === away ? match?.awayBadgeUrl : '')
+  }
+  const teamHeader = (team, formation = '') => { const badge = logo(team); return <header className="sports-team-header">{badge ? <img src={badge} alt="" /> : null}<b>{teamName(team)}</b>{formation ? <small>{formation}</small> : null}</header> }
   return <section className="sports-details">
     <h3>Escalações e estatísticas</h3>
     {lineups.length ? <div className="lineup-columns">{lineups.slice(0, 2).map(team => <article key={team.teamId || team.teamName}>{teamHeader(team, team.formation || 'Escalação')}<div>{(team.startXI || []).map(player => <span key={`${player.number}-${player.name}`}><i>{player.number || '•'}</i>{player.name}<small>{player.position}</small></span>)}</div></article>)}</div> : <p>Escalações ainda não disponíveis.</p>}
