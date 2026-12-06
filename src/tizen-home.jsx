@@ -17,6 +17,8 @@ function ChannelCard({ channel, onPlay, isFavorite, onFavorite }) {
   return <article className="tizen-channel" onMouseEnter={loadEpg} onFocus={loadEpg}><button className="channel-play" onClick={() => onPlay(channel)}><span className="channel-logo">{channel.logo ? <img src={channel.logo} alt={channel.name} /> : <b>{channel.name}</b>}</span><span className="channel-details"><i>● AO VIVO</i><strong>{channel.name}</strong><small>{now}</small>{next && <small>Depois: {next}</small>}<em>Assistir</em></span></button><button className={isFavorite ? 'channel-favorite active' : 'channel-favorite'} aria-label="Favoritar canal" onClick={() => onFavorite(channel)}><Heart filled={isFavorite} /></button></article>
 }
 
+function NotificationIcon() { return <svg className="notification-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m4.5 7 7.5 5.5L19.5 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg> }
+
 function AvailabilityInbox({ token, onOpenAlert }) {
   const [open, setOpen] = useState(false)
   const [alerts, setAlerts] = useState([])
@@ -67,7 +69,7 @@ function AvailabilityInbox({ token, onOpenAlert }) {
   const notifications = alerts.filter(alert => Number(alert.is_available) === 1 && alert.notified_at && !alert.read_at)
   return <div className="availability-inbox">
     <button type="button" className="availability-inbox-trigger" aria-label="Notificações" title="Notificações" onClick={() => { setOpen(value => !value); if (!open) refreshAlerts() }}>
-      <span aria-hidden="true">✉</span>
+      <NotificationIcon />
       {notifications.length > 0 && <b>{notifications.length > 99 ? '99+' : notifications.length}</b>}
     </button>
     {open && <section className="availability-inbox-menu" aria-label="Suas notificações">
