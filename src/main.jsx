@@ -21,6 +21,30 @@ import './platform-workspace.css'
 
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const sessionKey = 'mytv_watch_token'
+const brandingLogoKey = 'mytv_watch_brand_logo'
+const wait = milliseconds => new Promise(resolve => window.setTimeout(resolve, milliseconds))
+async function refreshBranding() {
+  const response = await fetch(`${API}/site_branding.php`, { cache: 'no-store' })
+  const data = response.ok ? await response.json() : null
+  const branding = data?.branding
+  if (!branding) return null
+  document.title = branding.site_title || branding.app_name || 'MyTV'
+  const description = document.querySelector('meta[name="description"]')
+  if (description && branding.seo_description) description.content = branding.seo_description
+  const favicon = branding.watch_icon_url || branding.favicon_url
+  if (favicon) {
+    let icon = document.querySelector('link[rel="icon"]')
+    if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.append(icon) }
+    icon.href = `${favicon}${favicon.includes('?') ? '&' : '?'}v=${encodeURIComponent(branding.cache_bust || Date.now())}`
+  }
+  const logo = branding.watch_logo_url || branding.logo_url
+  if (logo) {
+    const source = `${logo}${logo.includes('?') ? '&' : '?'}v=${encodeURIComponent(branding.cache_bust || Date.now())}`
+    sessionStorage.setItem(brandingLogoKey, source)
+    window.dispatchEvent(new CustomEvent('mytv-branding-ready', { detail: { src: source } }))
+  }
+  return branding
+}
 const icon = value => ({ home: '⌂', live: '◉', movie: '▷', sport: '◌', search: '⌕', logout: '↗', play: '▶', lock: '⌁' }[value] || '•')
 
 async function request(body, token) {
@@ -122,14 +146,21 @@ function Renew({ token, logout, overlay = false }) {
 
 function App() {
   const [token, setToken] = useState(() => localStorage.getItem(sessionKey) || sessionStorage.getItem(sessionKey) || ''); const [account, setAccount] = useState(null); const [state, setState] = useState(token ? 'checking' : 'login'); const [serviceStatus,setServiceStatus]=useState(null); const [serviceAlert,setServiceAlert]=useState(null)
-  useEffect(() => { fetch(`${API}/site_branding.php`,{cache:'no-store'}).then(response => response.ok ? response.json() : null).then(data => { const branding = data?.branding; if (!branding) return; document.title = branding.site_title || branding.app_name || 'MyTV'; const description = document.querySelector('meta[name="description"]'); if (description && branding.seo_description) description.content = branding.seo_description; const favicon=branding.watch_icon_url||branding.favicon_url; if (favicon) { let icon = document.querySelector('link[rel="icon"]'); if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.append(icon) } icon.href = `${favicon}${favicon.includes('?')?'&':'?'}v=${encodeURIComponent(branding.cache_bust||Date.now())}` } }).catch(() => {}) }, [])
+  useEffect(() => { refreshBranding().catch(() => {}) }, [])
   const logout = () => { localStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey); setToken(''); setAccount(null); setState('login') }
   useEffect(() => { if (token && !localStorage.getItem(sessionKey)) { localStorage.setItem(sessionKey, token); sessionStorage.removeItem(sessionKey) } }, [token])
   useEffect(() => { const ticket = new URLSearchParams(location.search).get('handoff'); if (!ticket || token) return; request({ action: 'consume_handoff', ticket }).then(data => { localStorage.setItem(sessionKey, data.token); setToken(data.token); setAccount(data.account); setState(data.account.can_watch ? 'watch' : 'renew'); history.replaceState({}, '', '/') }).catch(() => history.replaceState({}, '', '/')) }, [])
-  useEffect(() => { if (!token) return; request({ action: 'me' }, token).then(data => { setAccount(data.account); setState(data.account.can_watch ? 'watch' : 'renew') }).catch(logout) }, [token])
+  useEffect(() => {
+    if (!token) return
+    let active = true
+    Promise.all([request({ action: 'me' }, token), refreshBranding().catch(() => null), wait(5000)])
+      .then(([data]) => { if (!active) return; setAccount(data.account); setState(data.account.can_watch ? 'watch' : 'renew') })
+      .catch(() => { if (active) logout() })
+    return () => { active = false }
+  }, [token])
   useEffect(() => { if (!token || !account?.can_watch) return; let active=true; fetch(`${API}/service_status.php`,{cache:'no-store'}).then(response=>response.ok?response.json():null).then(data=>{if(!active||!data?.success)return;setServiceStatus(data);const offline=Object.values(data.services||{}).filter(service=>!service.online);if(offline.length)setServiceAlert(`${offline.map(service=>service.label).join(', ')} ${offline.length===1?'está':'estão'} com funcionamento comprometido${offline.length===1?', pode não estar funcionando corretamente.':'.'}`)}).catch(()=>{});return()=>{active=false} }, [token,account?.can_watch])
   useEffect(() => { if (!serviceAlert) return; const timer=window.setTimeout(()=>setServiceAlert(null),8000); return()=>window.clearTimeout(timer) }, [serviceAlert])
-  if (state === 'checking') return <div className="loading-screen"><Logo /><span>Preparando sua MyTV…</span></div>
+  if (state === 'checking') return <div className="loading-screen watch-entry-loading"><i className="player-spinner" aria-label="Carregando" /><span>Preparando sua MyTV…</span></div>
   if (state === 'renew') return <div className="watch-locked"><Watch token={token} account={account} logout={logout} serviceStatus={serviceStatus} /><Renew token={token} logout={logout} overlay /></div>
   return <>{serviceAlert&&<aside className="service-alert"><b>Aviso de disponibilidade</b><p>{serviceAlert}</p></aside>}{token && account ? <Watch token={token} account={account} logout={logout} serviceStatus={serviceStatus} /> : <Login onToken={value => { localStorage.setItem(sessionKey, value); setToken(value); setState('checking') }} />}</>
 }
