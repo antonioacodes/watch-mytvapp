@@ -4,7 +4,17 @@ import Hls from 'hls.js'
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const nav = [['search', 'Buscar'], ['home', 'Início'], ['favorite', 'Favoritos'], ['sport', 'Esportes'], ['live', 'TV ao vivo'], ['movie', 'Filmes'], ['series', 'Séries'], ['settings', 'Configurações']]
 const cacheBustedUrl = (url, version) => !url ? '' : `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version || Date.now())}`
-export function BrandLogo() { const [src,setSrc]=useState('https://mytvapp.com.br/assets/mytv-logo.png'); useEffect(()=>{let active=true;fetch(`${API}/site_branding.php`,{cache:'no-store'}).then(response=>response.ok?response.json():null).then(data=>{const branding=data?.branding;const logo=branding?.watch_logo_url||branding?.logo_url;if(active&&logo)setSrc(cacheBustedUrl(logo,branding?.cache_bust))}).catch(()=>{});return()=>{active=false}},[]); return <img src={src} alt="MyTV" /> }
+const BRAND_LOGO_STORAGE_KEY = 'mytv_watch_brand_logo'
+const BRAND_LOGO_FALLBACK = 'https://mytvapp.com.br/assets/mytv-logo.png'
+export function BrandLogo() {
+  const [src, setSrc] = useState(() => sessionStorage.getItem(BRAND_LOGO_STORAGE_KEY) || BRAND_LOGO_FALLBACK)
+  useEffect(() => {
+    const sync = event => { const next = event?.detail?.src || sessionStorage.getItem(BRAND_LOGO_STORAGE_KEY); if (next) setSrc(next) }
+    window.addEventListener('mytv-branding-ready', sync)
+    return () => window.removeEventListener('mytv-branding-ready', sync)
+  }, [])
+  return <img src={src} alt="MyTV" />
+}
 function Icon({ name }) { const glyph = { search: "fa-magnifying-glass", home: "fa-house", favorite: "fa-heart", sport: "fa-futbol", live: "fa-tv", movie: "fa-film", series: "fa-calendar-days", settings: "fa-gear", logout: "fa-right-from-bracket" }[name] || "fa-circle"; return <i className={`fa-solid ${glyph} menu-icon`} aria-hidden="true" /> }
 export { Icon, Heart }
 const clean = value => String(value || '').trim()
