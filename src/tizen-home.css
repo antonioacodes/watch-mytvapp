@@ -53,3 +53,19 @@
 .watch-entry-loading{background:radial-gradient(circle at center,#0b3440 0%,#040711 62%)}
 @keyframes watch-route-in{from{opacity:0}to{opacity:1}}
 @media(max-width:760px){.tizen-home-shell .tizen-home-hero-backdrop{left:0;height:390px;background-position:center top}.tizen-home-shell .tizen-home-hero-backdrop::after{background:linear-gradient(180deg,#04071135 0%,#0407119e 65%,#040711 100%)}}
+
+/* Home contínua: a imagem do hero se dissolve exatamente na cor da página. */
+.tizen-home-shell{background:#040711!important}
+.tizen-home-shell .tizen-home-hero-backdrop::after{background:linear-gradient(90deg,#040711ed 0%,#040711b8 31%,#0407114d 72%,#0407111a 100%),linear-gradient(0deg,#040711 0%,#040711e8 13%,transparent 68%)!important}
+.tizen-home-shell .tizen-content{background:linear-gradient(180deg,transparent 0,transparent 430px,#040711 650px)!important}
+
+/* A caixa de notificações usa somente o ícone vetorial da família do menu. */
+.availability-inbox-trigger{width:30px!important;height:30px!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;color:#d9eef4!important;box-shadow:none!important}
+.availability-inbox-trigger:hover{color:#3bdbfa!important;background:transparent!important}
+.notification-icon{width:22px;height:22px;display:block}
+.availability-inbox-trigger>b{right:-8px!important;top:-7px!important}
+@media(max-width:760px){.tizen-home-shell .tizen-content{background:linear-gradient(180deg,transparent 0,transparent 300px,#040711 440px)!important}.availability-inbox-trigger{width:28px!important;height:28px!important}.notification-icon{width:21px;height:21px}}
+
+/* Não deixa os escudos dos detalhes esportivos encolherem ou sumirem no celular. */
+.sports-team-header img{display:block!important;object-fit:contain!important;background:transparent!important}
+@media(max-width:760px){.sports-team-header img{width:36px!important;height:36px!important;min-width:36px!important;flex:0 0 36px!important}}
