@@ -39,3 +39,17 @@
 .availability-inbox-menu>strong{display:block;margin-bottom:10px;font-size:16px}.availability-inbox-menu>p,.availability-inbox-menu>small{margin:0;color:#9fb2c0}
 .availability-inbox-item{width:100%;display:flex;gap:10px;align-items:center;padding:9px 0;border:0;border-top:1px solid rgba(255,255,255,.08);background:transparent;color:inherit;text-align:left;cursor:pointer}.availability-inbox-item img,.availability-inbox-poster{width:38px;height:54px;flex:none;border-radius:6px;object-fit:cover;background:#172a39}.availability-inbox-poster{display:grid;place-items:center;color:#42d6ff}.availability-inbox-item>span:last-child{min-width:0;display:grid;gap:3px}.availability-inbox-item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.availability-inbox-item small{color:#9fb2c0}.availability-inbox-item em{font-style:normal;color:#6ef0aa;font-size:12px}.availability-inbox-item.read{opacity:.58}
 @media(max-width:760px){.availability-inbox{order:0}.availability-inbox-trigger{width:38px;height:38px;border-radius:10px}.availability-inbox-menu{right:auto;left:0}}
+
+
+/* Fundo de programação limitado ao hero, como nos catálogos de filmes e séries. */
+.tizen-home-shell .tizen-home-hero-backdrop{position:absolute;z-index:0;top:0;left:95px;right:0;height:min(610px,52vw);background:top center/cover no-repeat;opacity:.9;pointer-events:none}
+.tizen-home-shell .tizen-home-hero-backdrop::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#040711ec 0%,#040711b6 32%,#04071150 72%,#04071118 100%),linear-gradient(0deg,#05070d 0%,transparent 44%)}
+.tizen-home-shell .tizen-content{position:relative;z-index:1}
+
+/* Camada de transição: impede que cards e listas sejam montados aos poucos. */
+.watch-route-loading{position:fixed;z-index:1000;inset:0;display:grid;place-items:center;background:#040711ee;animation:watch-route-in .16s ease-out}
+.watch-route-loading>span{display:grid;justify-items:center;gap:14px;color:#bcd1d8;font-weight:700}
+.watch-route-loading .player-spinner,.watch-entry-loading .player-spinner{width:38px;height:38px;border-width:4px}
+.watch-entry-loading{background:radial-gradient(circle at center,#0b3440 0%,#040711 62%)}
+@keyframes watch-route-in{from{opacity:0}to{opacity:1}}
+@media(max-width:760px){.tizen-home-shell .tizen-home-hero-backdrop{left:0;height:390px;background-position:center top}.tizen-home-shell .tizen-home-hero-backdrop::after{background:linear-gradient(180deg,#04071135 0%,#0407119e 65%,#040711 100%)}}
