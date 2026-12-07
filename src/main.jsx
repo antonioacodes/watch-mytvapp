@@ -130,14 +130,18 @@ function Watch({ token, account, logout, serviceStatus }) {
   useEffect(() => { const count = home?.heroes?.length || 0; if (count < 2) return; const timer = window.setInterval(() => setHeroIndex(current => (current + 1) % count), 8000); return () => window.clearInterval(timer) }, [home])
   useEffect(() => { const verify = () => request({ action: 'me' }, token).catch(logout); const timer = window.setInterval(verify, 45000); window.addEventListener('focus', verify); return () => { window.clearInterval(timer); window.removeEventListener('focus', verify) } }, [token, logout])
   const categories = useMemo(() => ['Todos', ...new Set([...serverCategories, ...channels.flatMap(channel => channel.categories || [])].filter(Boolean))], [channels, serverCategories])
-  const navigate = next => {
+  const navigate = (next, { preserveMedia = false } = {}) => {
     if (next !== section) showSectionLoading()
-    if ((next === 'movie' || next === 'series') && next !== section) setMediaSelection(null)
+    if ((next === 'movie' || next === 'series') && next !== section && !preserveMedia) setMediaSelection(null)
     if (next === 'sport' && next !== section) setSportSelection(null)
     setSection(next)
   }
   const selectChannel = channel => { setSelected(channel); navigate('live') }
-  const openMedia = item => { setMediaSelection(item); navigate((item.media_type || item.mediaType || (item.name && !item.title ? 'tv' : 'movie')) === 'tv' ? 'series' : 'movie') }
+  const openMedia = item => {
+    const mediaType = (item?.media_type || item?.mediaType || (item?.name && !item?.title ? 'tv' : 'movie')) === 'tv' ? 'tv' : 'movie'
+    setMediaSelection({ ...item, media_type: mediaType })
+    navigate(mediaType === 'tv' ? 'series' : 'movie', { preserveMedia: true })
+  }
   const openSport = match => { setSportSelection(match); navigate('sport') }
   const toggleFavorite = channel => setFavorites(current => { const has = current.some(item => String(item.id) === String(channel.id)); const next = has ? current.filter(item => String(item.id) !== String(channel.id)) : [channel, ...current]; localStorage.setItem(`mytv_watch_favorites_${account.id}`, JSON.stringify(next)); return next })
   const openSportChannel = id => { const channel = channels.find(item => String(item.id) === String(id)); if (channel) selectChannel(channel); else navigate('live') }
