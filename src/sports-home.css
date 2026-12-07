@@ -1,6 +1,8 @@
-.tizen-shell:has(.sports-player) .tizen-backdrop{opacity:.18!important}
-.tizen-shell:has(.sports-groups),.tizen-shell:has(.sports-player){min-height:100%;background:#05070d url('https://acodes.pro/mytv_backend/assets/footballwallpaper.png') center/cover fixed}
-.tizen-shell:has(.sports-groups) .tizen-backdrop,.tizen-shell:has(.sports-player) .tizen-backdrop{position:fixed;inset:0;min-height:100vh;opacity:.26!important}
+/* O wallpaper fica em uma única camada global, preenchendo a viewport inteira.
+   Os cards continuam usando apenas as artes de cada partida. */
+.tizen-shell:has(.sports-groups),.tizen-shell:has(.sports-player){min-height:100vh;background:#05070d}
+.tizen-shell:has(.sports-groups) .tizen-backdrop,.tizen-shell:has(.sports-player) .tizen-backdrop{position:fixed;inset:0;width:100%;height:100dvh;min-height:100vh;background-position:center center;background-size:cover;background-repeat:no-repeat;opacity:.34!important}
+.tizen-shell:has(.sports-groups) .tizen-shade,.tizen-shell:has(.sports-player) .tizen-shade{position:fixed;inset:0;min-height:100dvh;background:linear-gradient(90deg,#040711f5 0%,#040711d9 30%,#04071168 76%,#040711a8 100%),linear-gradient(0deg,#05070df2 0%,#05070d80 36%,transparent 75%)}
 .sports-home-hero{max-width:940px;display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.7fr);align-items:center;gap:44px}
 .hero-teams{display:grid;grid-template-columns:1fr 25px 1fr;align-items:center;text-align:center;gap:10px}
 .hero-teams figure{margin:0;display:grid;justify-items:center;gap:9px}
