@@ -15,6 +15,7 @@ import SettingsWorkspace from './settings-workspace.jsx'
 import './account-settings.css'
 import './icon-family.css'
 import './favorites-media.css'
+import './favorites-edit.css'
 import './ratings-tuning.css'
 import './service-status.css'
 import './platform-workspace.css'
@@ -103,7 +104,24 @@ function LegacyWatch({ token, account, logout }) {
   useEffect(() => { const verify = () => request({ action: 'me' }, token).catch(logout); const timer = window.setInterval(verify, 45000); window.addEventListener('focus', verify); return () => { window.clearInterval(timer); window.removeEventListener('focus', verify) } }, [token, logout])
   const categories = useMemo(() => ['Todos', ...new Set([...serverCategories, ...channels.flatMap(item => item.categories || [])])], [channels, serverCategories])
   const visible = useMemo(() => channels.filter(item => (category === 'Todos' || (item.categories || []).includes(category)) && item.name.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR'))), [channels, category, query])
-  const toggleFavorite = channel => setFavorites(current => { const exists = current.some(item => String(item.id) === String(channel.id)); const next = exists ? current.filter(item => String(item.id) !== String(channel.id)) : [channel, ...current]; localStorage.setItem(`mytv_watch_favorites_${account.id}`, JSON.stringify(next)); return next })
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`${API}/watch_media_state.php`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        const ids = (data?.state || data)?.channel_favorites
+        if (!Array.isArray(ids) || controller.signal.aborted) return
+        setFavorites(channels.filter(channel => ids.some(id => String(id) === String(channel.id))))
+      }).catch(() => {})
+    return () => controller.abort()
+  }, [token, channels])
+  const toggleFavorite = channel => setFavorites(current => {
+    const exists = current.some(item => String(item.id) === String(channel.id))
+    const next = exists ? current.filter(item => String(item.id) !== String(channel.id)) : [channel, ...current]
+    localStorage.setItem(`mytv_watch_favorites_${account.id}`, JSON.stringify(next))
+    fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'channel_favorite', channel_id: channel.id, favorite: !exists }) }).catch(() => {})
+    return next
+  })
   const openSiteAccount = async () => { try { const handoff = await request({ action: 'create_handoff', target: 'site' }, token); location.assign(`https://mytvapp.com.br/minha-conta?handoff=${encodeURIComponent(handoff.ticket)}`) } catch { location.assign('https://mytvapp.com.br/minha-conta') } }
   if (section === 'home') return <><TizenHome account={account} home={home} channels={channels} categories={categories} activeCategory={category} heroIndex={heroIndex} setHeroIndex={setHeroIndex} setSection={navigate} setCategory={setCategory} setSelected={setSelected} favorites={favorites} toggleFavorite={toggleFavorite} logout={logout} token={token} />{selected && <Player channel={selected} onClose={() => setSelected(null)} />}</>
   const nav = [['home', 'Início'], ['favorite', 'Favoritos'], ['sport', 'Esportes'], ['live', 'TV ao vivo'], ['movie', 'Filmes'], ['series', 'Séries'], ['settings', 'Configurações']]
@@ -149,7 +167,7 @@ function Watch({ token, account, logout, serviceStatus }) {
   if (platformHub) return withTransition(<PlatformWorkspace account={account} logout={logout} section="movie" setSection={navigate} hub={platformHub} onClose={()=>setPlatformHub(null)} onOpenMedia={openMedia} />)
   if (section === 'home') return withTransition(<TizenHome account={account} home={home} channels={channels} sports={sports} categories={categories} activeCategory={category} heroIndex={heroIndex} setHeroIndex={setHeroIndex} setSection={navigate} setCategory={setCategory} setSelected={selectChannel} favorites={favorites} toggleFavorite={toggleFavorite} logout={logout} onOpenPlatform={setPlatformHub} onOpenAlert={openMedia} token={token} />)
   if (section === 'live') return withTransition(<LiveWorkspace account={account} token={token} logout={logout} channels={channels} categories={categories} category={category} setCategory={setCategory} selected={selected} select={selectChannel} section={section} setSection={navigate} toggleFavorite={toggleFavorite} favorites={favorites} />)
-  if (section === 'favorite') return withTransition(<FavoritesWorkspace account={account} token={token} logout={logout} favorites={favorites} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} />)
+  if (section === 'favorite') return withTransition(<FavoritesWorkspace account={account} token={token} logout={logout} favorites={favorites} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} toggleChannelFavorite={toggleFavorite} />)
   if (section === 'sport') return withTransition(<SportsWorkspace key={sportSelection?.id || 'sports'} account={account} token={token} logout={logout} sports={sports} channels={channels} section={section} setSection={navigate} initialMatch={sportSelection} />)
   if (section === 'movie' || section === 'series') return withTransition(<MediaWorkspace key={`${section}-${mediaSelection?.id || 'catalog'}`} account={account} token={token} logout={logout} catalog={catalog} type={section === 'movie' ? 'movies' : 'series'} section={section} setSection={navigate} initialItem={mediaSelection} />)
   if (section === 'search') return withTransition(<SearchWorkspace account={account} logout={logout} channels={channels} sports={sports} suggestionCatalog={suggestionCatalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} onOpenSport={openSport} />)
