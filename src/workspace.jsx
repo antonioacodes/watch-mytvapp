@@ -184,7 +184,10 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
   }, [token])
   const allMedia = useMemo(() => [...Object.values(catalog?.movies || {}).flat(), ...Object.values(catalog?.series || {}).flat()], [catalog])
   const mediaKey = row => `${row.media_type}-${row.tmdb_id}`
-  const findMedia = row => allMedia.find(item => Number(item.id) === Number(row.tmdb_id) && mediaKind(item) === row.media_type) || resolvedMedia[mediaKey(row)]
+  const findMedia = row => {
+    const item = allMedia.find(candidate => Number(candidate.id) === Number(row.tmdb_id) && mediaKind(candidate) === row.media_type) || resolvedMedia[mediaKey(row)]
+    return item ? { ...item, media_type: row.media_type || item.media_type } : null
+  }
   useEffect(() => {
     const controller = new AbortController()
     const rows = [...state.favorites, ...state.progress]
@@ -201,12 +204,12 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
   const card = (row, progress = null) => {
     const item = findMedia(row)
     if (!item) return null
-    if (!progress) return <MediaCard key={mediaKey(row)} item={item} onOpen={onOpenMedia} showRating={false} />
+    if (!progress) return <MediaCard key={mediaKey(row)} item={item} onOpen={value => onOpenMedia({ ...value, media_type: row.media_type || value.media_type })} showRating={false} />
     const ratio = progress?.duration_seconds ? Math.min(100, Number(progress.position_seconds || 0) / Number(progress.duration_seconds) * 100) : 0
     const remaining = progress?.duration_seconds ? Math.max(0, Math.ceil((Number(progress.duration_seconds) - Number(progress.position_seconds || 0)) / 60)) : null
     const episode = row.media_type === 'tv' && progress ? `T${progress.season_number} E${progress.episode_number} · ` : ''
     const poster = item.poster_thumb_url || item.poster_url || item.poster_path || ''
-    return <button className="favorites-media-card" key={`${mediaKey(row)}-${progress?.season_number || ''}-${progress?.episode_number || ''}`} onClick={() => onOpenMedia(item)}>{poster && <img src={poster} alt="" />}<b title={mediaTitle(item)}>{mediaTitle(item)}</b><small>{progress ? `${episode}${remaining !== null ? `Faltam ${remaining} min` : 'Continuar assistindo'}` : row.media_type === 'tv' ? 'Série' : 'Filme'}</small>{progress && <span className="favorites-progress"><i style={{ width: `${ratio}%` }} /></span>}</button>
+    return <button type="button" className="favorites-media-card" key={`${mediaKey(row)}-${progress?.season_number || ''}-${progress?.episode_number || ''}`} onClick={() => onOpenMedia({ ...item, media_type: row.media_type || item.media_type })}>{poster && <img src={poster} alt="" />}<b title={mediaTitle(item)}>{mediaTitle(item)}</b><small>{progress ? `${episode}${remaining !== null ? `Faltam ${remaining} min` : 'Continuar assistindo'}` : row.media_type === 'tv' ? 'Série' : 'Filme'}</small>{progress && <span className="favorites-progress"><i style={{ width: `${ratio}%` }} /></span>}</button>
   }
   const activeProgress = Array.from(state.progress.filter(row => Number(row.position_seconds) > 0 && !row.completed_at).reduce((latest, row) => { const key = mediaKey(row); if (!latest.has(key)) latest.set(key, row); return latest }, new Map()).values())
   return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className="favorites-workspace">{activeProgress.length > 0 && <section><h2>Continuar assistindo</h2><div className="favorites-row">{activeProgress.map(row => card(row, row))}</div></section>}<section><h2>Minha Lista</h2>{state.favorites.length ? <div className="favorites-row">{state.favorites.map(row => card(row))}</div> : <p>Filmes e séries favoritados aparecerão aqui.</p>}</section><section><h2>Seus canais favoritos</h2>{favorites.length ? <div className="favorites-channel-row">{favorites.map(channel => <button className="favorites-channel-card" key={channel.id} onClick={() => onOpenChannel(channel)}><span>{channel.logo ? <img src={channel.logo} alt="" /> : <b>{channel.name}</b>}</span><b>{channel.name}</b><small>{channel.category || 'TV ao vivo'}</small></button>)}</div> : <p>Favorite canais na Home para encontrá-los aqui.</p>}</section></section></TizenShell>
