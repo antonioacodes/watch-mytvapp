@@ -22,7 +22,6 @@ import './platform-workspace.css'
 const API = (import.meta.env.VITE_MYT_API_BASE || 'https://acodes.pro/mytv_backend/api').replace(/\/$/, '')
 const sessionKey = 'mytv_watch_token'
 const brandingLogoKey = 'mytv_watch_brand_logo'
-const wait = milliseconds => new Promise(resolve => window.setTimeout(resolve, milliseconds))
 async function refreshBranding() {
   const response = await fetch(`${API}/site_branding.php`, { cache: 'no-store' })
   const data = response.ok ? await response.json() : null
@@ -171,14 +170,14 @@ function App() {
   useEffect(() => {
     if (!token) return
     let active = true
-    Promise.all([request({ action: 'me' }, token), refreshBranding().catch(() => null), wait(5000)])
+    Promise.all([request({ action: 'me' }, token), refreshBranding().catch(() => null)])
       .then(([data]) => { if (!active) return; setAccount(data.account); setState(data.account.can_watch ? 'watch' : 'renew') })
       .catch(() => { if (active) logout() })
     return () => { active = false }
   }, [token])
   useEffect(() => { if (!token || !account?.can_watch) return; let active=true; fetch(`${API}/service_status.php`,{cache:'no-store'}).then(response=>response.ok?response.json():null).then(data=>{if(!active||!data?.success)return;setServiceStatus(data);const offline=Object.values(data.services||{}).filter(service=>!service.online);if(offline.length)setServiceAlert(`${offline.map(service=>service.label).join(', ')} ${offline.length===1?'está':'estão'} com funcionamento comprometido${offline.length===1?', pode não estar funcionando corretamente.':'.'}`)}).catch(()=>{});return()=>{active=false} }, [token,account?.can_watch])
   useEffect(() => { if (!serviceAlert) return; const timer=window.setTimeout(()=>setServiceAlert(null),8000); return()=>window.clearTimeout(timer) }, [serviceAlert])
-  if (state === 'checking') return <div className="loading-screen watch-entry-loading"><i className="player-spinner" aria-label="Carregando" /><span>Preparando sua MyTV…</span></div>
+  if (state === 'checking') return <div className="loading-screen watch-entry-loading" role="status" aria-label="Carregando"><i className="player-spinner" /></div>
   if (state === 'renew') return <div className="watch-locked"><Watch token={token} account={account} logout={logout} serviceStatus={serviceStatus} /><Renew token={token} logout={logout} overlay /></div>
   return <>{serviceAlert&&<aside className="service-alert"><b>Aviso de disponibilidade</b><p>{serviceAlert}</p></aside>}{token && account ? <Watch token={token} account={account} logout={logout} serviceStatus={serviceStatus} /> : <Login onToken={value => { localStorage.setItem(sessionKey, value); setToken(value); setState('checking') }} />}</>
 }
