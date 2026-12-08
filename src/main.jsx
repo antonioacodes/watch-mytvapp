@@ -111,7 +111,8 @@ function LegacyWatch({ token, account, logout }) {
       .then(data => {
         const ids = (data?.state || data)?.channel_favorites
         if (!Array.isArray(ids) || controller.signal.aborted) return
-        setFavorites(channels.filter(channel => ids.some(id => String(id) === String(channel.id))))
+        const favoriteIds = ids.map(item => typeof item === 'object' ? item.channel_id : item)
+        setFavorites(channels.filter(channel => favoriteIds.some(id => String(id) === String(channel.id))))
       }).catch(() => {})
     return () => controller.abort()
   }, [token, channels])
