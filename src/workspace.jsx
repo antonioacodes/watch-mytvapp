@@ -211,11 +211,10 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
     const item = findMedia(row)
     if (!item) return null
     if (!progress) return <MediaCard key={mediaKey(row)} item={item} onOpen={value => onOpenMedia({ ...value, media_type: row.media_type || value.media_type })} showRating={false} />
-    const completed = Boolean(progress?.completed_at)
-    const ratio = completed ? 100 : (progress?.duration_seconds ? Math.min(100, Number(progress.position_seconds || 0) / Number(progress.duration_seconds) * 100) : 0)
+    const ratio = progress?.duration_seconds ? Math.min(100, Number(progress.position_seconds || 0) / Number(progress.duration_seconds) * 100) : 0
     const remaining = progress?.duration_seconds ? Math.max(0, Math.ceil((Number(progress.duration_seconds) - Number(progress.position_seconds || 0)) / 60)) : null
     const episode = row.media_type === 'tv' && progress ? `T${progress.season_number} E${progress.episode_number} · ` : ''
-    const progressLabel = completed ? `${episode}Último episódio assistido` : `${episode}${remaining !== null ? `Faltam ${remaining} min` : 'Continuar assistindo'}`
+    const progressLabel = `${episode}${remaining !== null ? `Faltam ${remaining} min` : 'Continuar assistindo'}`
     const poster = item.poster_thumb_url || item.poster_url || item.poster_path || ''
     return <button type="button" className="favorites-media-card" key={`${mediaKey(row)}-${progress?.season_number || ''}-${progress?.episode_number || ''}`} onClick={() => onOpenMedia({ ...item, media_type: row.media_type || item.media_type })}>{poster && <img src={poster} alt="" />}<b title={mediaTitle(item)}>{mediaTitle(item)}</b><small>{progress ? progressLabel : row.media_type === 'tv' ? 'Série' : 'Filme'}</small>{progress && <span className="favorites-progress"><i style={{ width: `${ratio}%` }} /></span>}</button>
   }
@@ -231,14 +230,18 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
     const currentTime = Date.parse(current.updated_at || '') || 0
     return candidateTime > currentTime
   }
-  const activeProgress = Array.from(state.progress
-    .filter(row => row.media_type === 'tv' ? Number(row.episode_number || 0) > 0 : (Number(row.position_seconds) > 0 && !row.completed_at))
+  // Primeiro identificamos o episódio mais avançado de cada série. Só ele
+  // pode aparecer em “Continuar assistindo”; uma pendência antiga nunca pode
+  // substituir o episódio atual. Episódios concluídos não geram card.
+  const latestProgress = Array.from(state.progress
+    .filter(row => row.media_type === 'tv' ? Number(row.episode_number || 0) > 0 : true)
     .reduce((latest, row) => {
       const key = mediaKey(row)
       const current = latest.get(key)
       if (!current || isNewerProgress(row, current)) latest.set(key, row)
       return latest
     }, new Map()).values())
+  const activeProgress = latestProgress.filter(row => Number(row.position_seconds) > 0 && !row.completed_at)
   const removeProgress = row => {
     setState(current => ({ ...current, progress: current.progress.filter(item => !(item.media_type === row.media_type && Number(item.tmdb_id) === Number(row.tmdb_id))) }))
     fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'remove_media_progress', media_type: row.media_type, tmdb_id: row.tmdb_id }) }).catch(() => {})
