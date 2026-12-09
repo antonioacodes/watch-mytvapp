@@ -156,8 +156,9 @@ export function SportsWorkspace({ account, token, logout, sports, channels, sect
   const card = (match, group) => {
     const hasScore = match.homeScore !== null && match.homeScore !== undefined && match.awayScore !== null && match.awayScore !== undefined
     return <button key={match.id || `${match.homeTeam}-${match.awayTeam}`} className="tizen-sport-card" onClick={() => choose(match)} style={match.backgroundUrl ? { backgroundImage: `linear-gradient(0deg, rgba(3,7,16,.9), rgba(3,7,16,.12)),url(${match.backgroundUrl})` } : undefined}>
-      <div className="sports-card-head"><span className={match.isLive ? 'red-live' : ''}>{match.isLive ? '● AO VIVO' : match.timeStr || 'EM BREVE'}</span><small>{match.leagueName || group}</small><small className="sports-card-date">{sportsDateLabel(match.dateStr)}</small></div>
-      <main><figure>{match.homeBadgeUrl && <img src={match.homeBadgeUrl} alt="" />}<b>{match.homeTeam}</b></figure><i className={hasScore ? 'sports-score' : ''}>{hasScore ? `${match.homeScore} × ${match.awayScore}` : '×'}</i><figure>{match.awayBadgeUrl && <img src={match.awayBadgeUrl} alt="" />}<b>{match.awayTeam}</b></figure></main>
+      <div className="sports-card-head"><span className={match.isLive ? 'red-live sports-live-pill' : 'sports-kickoff'}>{match.isLive ? '● AO VIVO' : match.timeStr || 'EM BREVE'}</span><small>{match.leagueName || group}</small></div>
+      <main className={hasScore ? 'has-score' : ''}><figure>{match.homeBadgeUrl && <img src={match.homeBadgeUrl} alt="" />}<span><b>{match.homeTeam}</b>{hasScore && <strong className="team-score">{match.homeScore}</strong>}</span></figure><i>×</i><figure>{match.awayBadgeUrl && <img src={match.awayBadgeUrl} alt="" />}<span><b>{match.awayTeam}</b>{hasScore && <strong className="team-score">{match.awayScore}</strong>}</span></figure></main>
+      <small className="sports-card-date">{sportsDateLabel(match.dateStr)}</small>
     </button>
   }
   return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={'https://acodes.pro/mytv_backend/assets/footballwallpaper.png'}>
