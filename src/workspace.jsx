@@ -212,7 +212,23 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
     return <button type="button" className="favorites-media-card" key={`${mediaKey(row)}-${progress?.season_number || ''}-${progress?.episode_number || ''}`} onClick={() => onOpenMedia({ ...item, media_type: row.media_type || item.media_type })}>{poster && <img src={poster} alt="" />}<b title={mediaTitle(item)}>{mediaTitle(item)}</b><small>{progress ? `${episode}${remaining !== null ? `Faltam ${remaining} min` : 'Continuar assistindo'}` : row.media_type === 'tv' ? 'Série' : 'Filme'}</small>{progress && <span className="favorites-progress"><i style={{ width: `${ratio}%` }} /></span>}</button>
   }
   const [editing, setEditing] = useState(false)
-  const activeProgress = Array.from(state.progress.filter(row => Number(row.position_seconds) > 0 && !row.completed_at).reduce((latest, row) => { const key = mediaKey(row); if (!latest.has(key)) latest.set(key, row); return latest }, new Map()).values())
+  const isNewerProgress = (candidate, current) => {
+    const candidateTime = Date.parse(candidate.updated_at || '') || 0
+    const currentTime = Date.parse(current.updated_at || '') || 0
+    if (candidateTime !== currentTime) return candidateTime > currentTime
+    const candidateSeason = Number(candidate.season_number || 0)
+    const currentSeason = Number(current.season_number || 0)
+    if (candidateSeason !== currentSeason) return candidateSeason > currentSeason
+    return Number(candidate.episode_number || 0) > Number(current.episode_number || 0)
+  }
+  const activeProgress = Array.from(state.progress
+    .filter(row => Number(row.position_seconds) > 0 && !row.completed_at)
+    .reduce((latest, row) => {
+      const key = mediaKey(row)
+      const current = latest.get(key)
+      if (!current || isNewerProgress(row, current)) latest.set(key, row)
+      return latest
+    }, new Map()).values())
   const removeProgress = row => {
     setState(current => ({ ...current, progress: current.progress.filter(item => !(item.media_type === row.media_type && Number(item.tmdb_id) === Number(row.tmdb_id) && Number(item.season_number || 0) === Number(row.season_number || 0) && Number(item.episode_number || 0) === Number(row.episode_number || 0))) }))
     fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'remove_progress', media_type: row.media_type, tmdb_id: row.tmdb_id, season_number: row.season_number || 0, episode_number: row.episode_number || 0 }) }).catch(() => {})
