@@ -30,7 +30,8 @@ async function requestPlayerFullscreen(video) {
 export { Icon, Heart }
 const clean = value => String(value || '').trim()
 const Heart = ({ filled = false }) => <svg className="favorite-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.9-8.6a5.5 5.5 0 0 0-.1-7.8z" /></svg>
-const Pencil = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.7-.8 4.1 4.1-.8L19 8.3l-3.3-3.3L4 16.7Zm13-13 3.3 3.3 1-1a2.35 2.35 0 0 0-3.3-3.3l-1 1Z" fill="currentColor" /></svg>\nconst rank = (query, value) => { const text = clean(value).toLocaleLowerCase('pt-BR'); const needle = clean(query).toLocaleLowerCase('pt-BR'); if (!needle) return 9; if (text === needle) return 0; if (text.startsWith(needle)) return 1; return text.includes(needle) ? 2 : 99 }
+const Pencil = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.7-.8 4.1 4.1-.8L19 8.3l-3.3-3.3L4 16.7Zm13-13 3.3 3.3 1-1a2.35 2.35 0 0 0-3.3-3.3l-1 1Z" fill="currentColor" /></svg>
+const rank = (query, value) => { const text = clean(value).toLocaleLowerCase('pt-BR'); const needle = clean(query).toLocaleLowerCase('pt-BR'); if (!needle) return 9; if (text === needle) return 0; if (text.startsWith(needle)) return 1; return text.includes(needle) ? 2 : 99 }
 
 export function MobileNav({ section, setSection }) {
   const [moreOpen, setMoreOpen] = useState(false); const moreActive = ['live', 'movie', 'series', 'settings'].includes(section); const go = key => { setMoreOpen(false); setSection(key) }
