@@ -286,18 +286,17 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
     const currentTime = Date.parse(current.updated_at || '') || 0
     return candidateTime > currentTime
   }
-  // Primeiro identificamos o episódio mais avançado de cada série. Só ele
-  // pode aparecer em “Continuar assistindo”; uma pendência antiga nunca pode
-  // substituir o episódio atual. Episódios concluídos não geram card.
-  const latestProgress = Array.from(state.progress
-    .filter(row => row.media_type === 'tv' ? Number(row.episode_number || 0) > 0 : true)
+  // Antes de escolher um episódio por título, removemos registros sem
+  // progresso e concluídos. Caso contrário um episódio novo em 0:00 ocultava
+  // o episódio anterior que ainda tinha tempo para assistir.
+  const activeProgress = Array.from(state.progress
+    .filter(row => Number(row.position_seconds || 0) > 0 && !row.completed_at && (row.media_type !== 'tv' || Number(row.episode_number || 0) > 0))
     .reduce((latest, row) => {
       const key = mediaKey(row)
       const current = latest.get(key)
       if (!current || isNewerProgress(row, current)) latest.set(key, row)
       return latest
     }, new Map()).values())
-  const activeProgress = latestProgress.filter(row => Number(row.position_seconds) > 0 && !row.completed_at)
   const removeProgress = row => {
     setState(current => ({ ...current, progress: current.progress.filter(item => !(item.media_type === row.media_type && Number(item.tmdb_id) === Number(row.tmdb_id))) }))
     fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'remove_media_progress', media_type: row.media_type, tmdb_id: row.tmdb_id }) }).catch(() => {})
@@ -307,5 +306,5 @@ export function FavoritesWorkspace({ account, token, logout, favorites, catalog,
     fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'favorite', media_type: row.media_type, tmdb_id: row.tmdb_id, favorite: false }) }).catch(() => {})
   }
   const editable = (node, label, onRemove) => editing ? <div className="favorite-edit-item">{node}<button type="button" className="favorite-remove" onClick={onRemove} aria-label={label}>×</button></div> : node
-  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className={`favorites-workspace${editing ? ' is-editing' : ''}`}><header className="favorites-title"><h2>Favoritos</h2><button type="button" className="favorites-edit-button" onClick={() => setEditing(value => !value)} aria-pressed={editing} title={editing ? 'Concluir edição' : 'Editar favoritos'}><Pencil />{editing ? 'Concluir' : 'Editar'}</button></header>{activeProgress.length > 0 && <section><h2>Continuar assistindo</h2><div className="favorites-row">{activeProgress.map(row => editable(card(row, row), `Remover ${mediaTitle(findMedia(row))} do histórico`, () => removeProgress(row)))}</div></section>}<section><h2>Minha Lista</h2>{state.favorites.length ? <div className="favorites-row">{state.favorites.map(row => editable(card(row), `Remover ${mediaTitle(findMedia(row))} da lista`, () => removeMediaFavorite(row)))}</div> : <p>Filmes e séries favoritados aparecerão aqui.</p>}</section><section><h2>Seus canais favoritos</h2>{favorites.length ? <div className="favorites-channel-row">{favorites.map(channel => editable(<button className="favorites-channel-card" key={channel.id} onClick={() => onOpenChannel(channel)}><span>{channel.logo ? <img src={channel.logo} alt="" /> : <b>{channel.name}</b>}</span><b>{channel.name}</b><small>{channel.category || 'TV ao vivo'}</small></button>, `Remover ${channel.name} dos favoritos`, () => toggleChannelFavorite?.(channel)))}</div> : <p>Favorite canais na Home para encontrá-los aqui.</p>}</section></section></TizenShell>
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}><section className={`favorites-workspace${editing ? ' is-editing' : ''}`}><header className="favorites-title"><button type="button" className="favorites-edit-button" onClick={() => setEditing(value => !value)} aria-pressed={editing} title={editing ? 'Concluir edição' : 'Editar favoritos'}><Pencil />{editing ? 'Concluir' : 'Editar'}</button></header>{activeProgress.length > 0 && <section><h2>Continuar assistindo</h2><div className="favorites-row">{activeProgress.map(row => editable(card(row, row), `Remover ${mediaTitle(findMedia(row))} do histórico`, () => removeProgress(row)))}</div></section>}<section><h2>Minha Lista</h2>{state.favorites.length ? <div className="favorites-row">{state.favorites.map(row => editable(card(row), `Remover ${mediaTitle(findMedia(row))} da lista`, () => removeMediaFavorite(row)))}</div> : <p>Filmes e séries favoritados aparecerão aqui.</p>}</section><section><h2>Seus canais favoritos</h2>{favorites.length ? <div className="favorites-channel-row">{favorites.map(channel => editable(<button className="favorites-channel-card" key={channel.id} onClick={() => onOpenChannel(channel)}><span>{channel.logo ? <img src={channel.logo} alt="" /> : <b>{channel.name}</b>}</span><b>{channel.name}</b><small>{channel.category || 'TV ao vivo'}</small></button>, `Remover ${channel.name} dos favoritos`, () => toggleChannelFavorite?.(channel)))}</div> : <p>Favorite canais na Home para encontrá-los aqui.</p>}</section></section></TizenShell>
 }
