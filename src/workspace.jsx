@@ -149,18 +149,23 @@ export function SportsWorkspace({ account, token, logout, sports, channels, sect
     return grouped
   }, [filtered])
   const choose = async match => {
-    const channelId = match.broadcastChannelId || match.broadcast_channel_id || match.channelId
+    const preferredId = match.broadcastChannelId || match.broadcast_channel_id || match.channelId
     const name = String(match.broadcastChannel || match.broadcast_channel || '').toLowerCase()
-    const listed = channels.find(item => String(item.id) === String(channelId)) || channels.find(item => name && item.name.toLowerCase().includes(name))
+    const options = Array.isArray(match.broadcastOptions) ? match.broadcastOptions : []
+    const channelIds = [...new Set([preferredId, ...options.map(option => option?.channelId)].map(Number).filter(Boolean))]
+    const listed = channels.find(item => channelIds.includes(Number(item.id))) || channels.find(item => name && item.name.toLowerCase().includes(name))
     if (listed) { setSelected({ match, channel: listed, loading: false }); return }
-    // Canais temporários de partidas não aparecem na grade geral. O backend
-    // autoriza buscá-los individualmente por ID e entrega as streams prontas.
-    setSelected({ match, channel: null, loading: Boolean(channelId) })
-    if (!channelId) return
+    // Eventos podem ter mais de um fornecedor. Se o preferido expirou entre
+    // a montagem do card e o clique, percorremos todas as opções ativas.
+    setSelected({ match, channel: null, loading: channelIds.length > 0 })
     try {
-      const response = await fetch(`${API}/live_tv.php?channel_id=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` } })
-      const data = response.ok ? await response.json() : null
-      const channel = data?.channels?.[0] || null
+      let channel = null
+      for (const channelId of channelIds) {
+        const response = await fetch(`${API}/live_tv.php?channel_id=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` } })
+        const data = response.ok ? await response.json() : null
+        channel = data?.channels?.[0] || null
+        if (channel?.streams?.length) break
+      }
       setSelected(current => current?.match?.id === match.id ? { match, channel, loading: false } : current)
     } catch {
       setSelected(current => current?.match?.id === match.id ? { match, channel: null, loading: false } : current)
