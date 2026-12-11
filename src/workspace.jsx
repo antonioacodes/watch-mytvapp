@@ -69,8 +69,9 @@ function Epg({ channel }) {
 
 function SportsDetails({ fixtureId, match }) {
   const [lineups, setLineups] = useState([]); const [statistics, setStatistics] = useState([])
-  useEffect(() => { if (!fixtureId) return; const controller = new AbortController(); const load = section => fetch(`${API}/get_sports_details.php?fixture_id=${encodeURIComponent(fixtureId)}&section=${section}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null).catch(() => null); Promise.all([load('lineups'), load('statistics')]).then(([lineupResult, statsResult]) => { setLineups(lineupResult?.data?.lineups || []); setStatistics(statsResult?.data?.teams || []) }); return () => controller.abort() }, [fixtureId])
-  if (!fixtureId) return null
+  const footballFixture = /^\\d+$/.test(String(fixtureId || ''))
+  useEffect(() => { if (!footballFixture) return; const controller = new AbortController(); const load = section => fetch(`${API}/get_sports_details.php?fixture_id=${encodeURIComponent(fixtureId)}&section=${section}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null).catch(() => null); Promise.all([load('lineups'), load('statistics')]).then(([lineupResult, statsResult]) => { setLineups(lineupResult?.data?.lineups || []); setStatistics(statsResult?.data?.teams || []) }); return () => controller.abort() }, [fixtureId, footballFixture])
+  if (!footballFixture) return null
   const normalizeTeam = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
   const teamName = team => team?.teamName || team?.team?.name || team?.name || ''
   const logo = team => {
@@ -147,11 +148,23 @@ export function SportsWorkspace({ account, token, logout, sports, channels, sect
     Object.values(grouped).forEach(items => items.sort((a, b) => datePriority(a) - datePriority(b) || matchTime(a) - matchTime(b)))
     return grouped
   }, [filtered])
-  const choose = match => {
+  const choose = async match => {
     const channelId = match.broadcastChannelId || match.broadcast_channel_id || match.channelId
     const name = String(match.broadcastChannel || match.broadcast_channel || '').toLowerCase()
-    const channel = channels.find(item => String(item.id) === String(channelId)) || channels.find(item => name && item.name.toLowerCase().includes(name))
-    setSelected({ match, channel })
+    const listed = channels.find(item => String(item.id) === String(channelId)) || channels.find(item => name && item.name.toLowerCase().includes(name))
+    if (listed) { setSelected({ match, channel: listed, loading: false }); return }
+    // Canais temporários de partidas não aparecem na grade geral. O backend
+    // autoriza buscá-los individualmente por ID e entrega as streams prontas.
+    setSelected({ match, channel: null, loading: Boolean(channelId) })
+    if (!channelId) return
+    try {
+      const response = await fetch(`${API}/live_tv.php?channel_id=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` } })
+      const data = response.ok ? await response.json() : null
+      const channel = data?.channels?.[0] || null
+      setSelected(current => current?.match?.id === match.id ? { match, channel, loading: false } : current)
+    } catch {
+      setSelected(current => current?.match?.id === match.id ? { match, channel: null, loading: false } : current)
+    }
   }
   const card = (match, group) => {
     const hasScore = match.homeScore !== null && match.homeScore !== undefined && match.awayScore !== null && match.awayScore !== undefined
@@ -162,7 +175,7 @@ export function SportsWorkspace({ account, token, logout, sports, channels, sect
     </button>
   }
   return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={'https://acodes.pro/mytv_backend/assets/footballwallpaper.png'}>
-    {selected && <section className="sports-player" style={{ '--video-ambient': ambient }}><div className="sports-player-heading"><span className="red-live">{selected.match.isLive ? '● AO VIVO' : 'TRANSMISSÃO'}</span><h2>{selected.match.homeTeam} × {selected.match.awayTeam}</h2><button onClick={() => setSelected(null)}>Fechar</button></div><div className="sports-playback-layout"><div>{selected.channel ? <StreamVideo channel={selected.channel} token={token} onAmbientChange={receiveAmbient} /> : <div className="workspace-empty">A transmissão deste evento ainda não possui um canal vinculado.</div>}</div><SportsDetails fixtureId={selected.match.id} match={selected.match} /></div></section>}
+    {selected && <section className="sports-player" style={{ '--video-ambient': ambient }}><div className="sports-player-heading"><span className="red-live">{selected.match.isLive ? '● AO VIVO' : 'TRANSMISSÃO'}</span><h2>{selected.match.homeTeam} × {selected.match.awayTeam}</h2><button onClick={() => setSelected(null)}>Fechar</button></div><div className="sports-playback-layout"><div>{selected.channel ? <StreamVideo channel={selected.channel} token={token} onAmbientChange={receiveAmbient} /> : selected.loading ? <div className="player-spinner" aria-label="Carregando transmissão" /> : <div className="workspace-empty">A transmissão deste evento ainda não possui um canal vinculado.</div>}</div><SportsDetails fixtureId={selected.match.id} match={selected.match} /></div></section>}
     <div className="sports-filter">{categories.map(item => <button key={item} className={item === sport ? 'active' : ''} onClick={() => setSport(item)}><SportCategoryIcon category={item} /><span>{item}</span></button>)}</div>
     {Object.keys(groups).length ? <div className="sports-groups">{Object.entries(groups).map(([group, items]) => <section key={group}><h2>{group}</h2><div className="sports-row">{items.map(match => card(match, group))}</div></section>)}</div> : <div className="workspace-empty">Não há eventos disponíveis neste momento.</div>}
   </TizenShell>
