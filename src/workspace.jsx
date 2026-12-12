@@ -42,6 +42,72 @@ export function TizenShell({ account, section, setSection, logout, children, bac
   return <main className={`tizen-shell watch-unified${backdrop ? ' media-shell' : ''}`}><div className="tizen-backdrop" style={backdrop ? { backgroundImage: `url(${backdrop})` } : undefined} /><div className="tizen-shade" /><aside className="tizen-sidebar"><a className="tizen-brand" href="https://mytvapp.com.br"><BrandLogo /></a>{nav.map(([key, label]) => <button key={key} className={section === key ? 'active' : ''} onClick={() => setSection(key)}><Icon name={key} /><b>{label}</b></button>)}<button className="tizen-exit" onClick={logout}><Icon name="logout" /><b>Sair</b></button></aside><MobileNav section={section} setSection={setSection} /><section className="tizen-content workspace-content"><header className="workspace-head"><div><p>MYTV WATCH</p><h1>{({ search: 'Buscar', favorite: 'Favoritos', sport: 'Esportes', live: 'TV ao vivo', movie: 'Filmes', series: 'Séries', settings: 'Configurações' })[section] || ''}</h1></div><div><b>Olá, {account?.name?.split(' ')[0] || 'cliente'}</b><small>Sua conta está ativa</small></div></header>{children}</section></main>
 }
 
+const isHlsStream = source => Boolean(source?.is_hls || /\.(?:m3u8|m3u|txt)(?:$|[?#])/i.test(String(source?.url || '')))
+const browserSafeHeaders = source => Object.fromEntries(Object.entries(source?.headers || {}).filter(([name]) => !['user-agent', 'referer', 'origin', 'host'].includes(name.toLowerCase())))
+
+function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
+    let hls
+    let cleaned = false
+    let recoveredMediaError = false
+    let failed = false
+    const fail = detail => {
+      if (cleaned || failed) return
+      failed = true
+      onFatalError(detail)
+    }
+    const done = () => {
+      if (cleaned || failed) return
+      onReady()
+      video.play().catch(error => {
+        if (!['NotAllowedError', 'AbortError'].includes(error.name)) fail(error.name)
+      })
+    }
+    video.addEventListener('loadedmetadata', done, { once: true })
+    const nativeError = () => fail({ type: 'native-video-error', mediaError: video.error?.message || video.error?.code })
+    const hlsSource = isHlsStream(source) || (live && source.is_hls !== false && !/\.(mp4|webm)(?:$|[?#])/i.test(source.url))
+
+    if (hlsSource && Hls.isSupported()) {
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: live,
+        backBufferLength: 30,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferHole: .5,
+        nudgeOffset: .1,
+        capLevelToPlayerSize: true,
+        xhrSetup: xhr => {
+          if (!source.proxy_url && !/stream[-_]proxy\.php/i.test(source.url)) Object.entries(browserSafeHeaders(source)).forEach(([name, value]) => xhr.setRequestHeader(name, value))
+        },
+      })
+      hls.loadSource(source.url)
+      hls.attachMedia(video)
+      hls.on(Hls.Events.FRAG_LOADED, (_, data) => onBytes?.(Math.round((data.stats?.loaded || 0) / 1024)))
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaError) {
+          recoveredMediaError = true
+          hls.recoverMediaError()
+          return
+        }
+        fail({ type: data.type, details: data.details, response: data.response })
+      })
+    } else if (!hlsSource || video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = source.url
+      video.onerror = nativeError
+    } else fail({ type: 'hls-not-supported' })
+
+    return () => {
+      cleaned = true
+      hls?.destroy()
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+      video.removeEventListener('loadedmetadata', done)
+      video.onerror = null
+    }
+}
+
 function StreamVideo({ channel, token, onAmbientChange }) {
   const ref = useRef(null); const canvasRef = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [index, setIndex] = useState(0); const [kilobytes, setKilobytes] = useState(0); const [failed, setFailed] = useState(false); const [resolved, setResolved] = useState({}); const [resolutionFinished, setResolutionFinished] = useState(0); const [ambient, setAmbient] = useState('transparent')
   const pending = (channel?.streams || []).filter(source => source?.needs_resolution)
@@ -49,9 +115,9 @@ function StreamVideo({ channel, token, onAmbientChange }) {
   const sources = useMemo(() => (channel?.streams || []).filter(source => source?.url && (source.is_working !== false || resolved[source.id]) && (!source.needs_resolution || resolved[source.id])).map(source => resolved[source.id] ? { ...source, ...resolved[source.id], needs_resolution: false } : source).sort((a, b) => (a.availability_rank || 0) - (b.availability_rank || 0) || (a.effective_priority || 0) - (b.effective_priority || 0)), [channel, resolved])
   useEffect(() => { setIndex(0); setKilobytes(0); setFailed(false); setResolved({}); setResolutionFinished(0); setAmbient('transparent'); onAmbientChange?.('transparent'); setState('Preparando transmissão…') }, [channel?.id])
   useEffect(() => { let alive = true; setResolutionFinished(0); pending.forEach(source => fetch(`${API}/resolve_stream.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ stream_id: source.id }) }).then(response => response.ok ? response.json() : null).then(data => { const url = data?.proxy_url || data?.url; if (alive && data?.ok && url) setResolved(current => ({ ...current, [source.id]: { url, headers: data.headers || {} } })) }).catch(() => {}).finally(() => { if (alive) setResolutionFinished(value => value + 1) })); return () => { alive = false } }, [channel?.id, token])
-  useEffect(() => { const video = ref.current; const source = sources[index]; if (!video || !source) { if (resolving) { setState('Buscando uma fonte atualizada…'); return undefined } setFailed(true); setState('Nenhuma fonte online está disponível para este canal.'); return undefined } let hls; let completed = false; const next = () => { if (completed) return; completed = true; if (index + 1 < sources.length) { setState(`Tentando outra fonte (${index + 2}/${sources.length})…`); setIndex(value => value + 1) } else if (resolving) { setState('Buscando uma fonte atualizada…') } else { setFailed(true); setState('Canal temporariamente indisponível.') } }; const ready = () => { if (completed) return; completed = true; setState(''); video.play().catch(next) }
-    if (Hls.isSupported()) { hls = new Hls({ enableWorker: true, xhrSetup: xhr => { if (!source.url.includes('stream_proxy.php')) Object.entries(source.headers || {}).filter(([name]) => !['user-agent', 'referer', 'origin', 'host'].includes(name.toLowerCase())).forEach(([name, value]) => xhr.setRequestHeader(name, value)) } }); hls.loadSource(source.url); hls.attachMedia(video); hls.on(Hls.Events.MANIFEST_PARSED, ready); hls.on(Hls.Events.FRAG_LOADED, (_, data) => setKilobytes(value => value + Math.round((data.stats?.loaded || 0) / 1024))); hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) next() }) } else if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = source.url; video.onloadedmetadata = ready; video.onerror = next } else next()
-    return () => { hls?.destroy(); video.pause(); video.removeAttribute('src'); video.onerror = null }
+  useEffect(() => { const video = ref.current; const source = sources[index]; if (!video || !source) { if (resolving) { setState('Buscando uma fonte atualizada…'); return undefined } setFailed(true); setState('Nenhuma fonte online está disponível para este canal.'); return undefined } const next = () => { if (index + 1 < sources.length) { setState(`Tentando outra fonte (${index + 2}/${sources.length})…`); setIndex(value => value + 1) } else if (resolving) { setState('Buscando uma fonte atualizada…') } else { setFailed(true); setState('Canal temporariamente indisponível.') } };
+    return attachMyTVPlayer(video, source, true, () => { setFailed(false); setState('') }, next, amount => setKilobytes(value => value + amount))
+
   }, [sources, index, resolving])
   useEffect(() => { const video = ref.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return undefined; let frame = 0; let last = 0; const sample = now => { if (now - last > 700 && video.readyState >= 2 && video.videoWidth > 0) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, canvas.width, canvas.height); const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data; let r = 0; let g = 0; let b = 0; let count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(24, Math.round(r / count))}, ${Math.max(24, Math.round(g / count))}, ${Math.max(24, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [channel?.id, onAmbientChange])
   const report = async () => { try { await fetch(`${API}/stream_report.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ channel_id: channel.id, stream_id: sourceId(sources[index]) }) }); setState('Recebemos o aviso. Este canal entrou na fila de verificação.') } catch { setState('Não foi possível enviar o aviso agora.') } }
@@ -211,12 +277,14 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
   const videoRef = useRef(null); const canvasRef = useRef(null); const resumedRef = useRef(false); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
   useEffect(() => { resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
   useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash).map(entry => ({ ...entry, url: entry.proxy_url })); console.info('[MyTV VOD] resposta de fontes', { received: data?.streams?.length || 0, playable: playable.length, response: data }); setSources(playable); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token])
-  useEffect(() => { const video = videoRef.current; if (!video || !source?.url) return; let hls; let moved = false; let recoveredMediaError = false;
+  useEffect(() => { const video = videoRef.current; if (!video || !source?.url) return;
     // O elemento <video> é reutilizado entre episódios. Sem limpar a posição
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
     // episódio é marcado como concluído sem ter sido visto.
     try { video.pause(); video.removeAttribute('src'); video.load(); video.currentTime = 0 } catch {}
-    const fail = reason => { if (moved) return; moved = true; console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex, source: source.url }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { moved = true; setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } video.play().catch(error => fail({ type: 'play', error })) }; if (Hls.isSupported() && (source.is_hls || /m3u8(?:$|[?#])/i.test(source.url))) { hls = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferHole: .5, nudgeOffset: .1, capLevelToPlayerSize: true }); hls.loadSource(source.url); hls.attachMedia(video); hls.on(Hls.Events.MANIFEST_PARSED, ready); hls.on(Hls.Events.ERROR, (_, data) => { if (!data.fatal) return; if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaError) { recoveredMediaError = true; hls.recoverMediaError(); return } fail({ type: data.type, details: data.details, response: data.response }) }) } else { video.src = source.url; video.onloadedmetadata = ready; video.onerror = () => fail({ type: 'native-video-error', mediaError: video.error?.message || video.error?.code }) } return () => { hls?.destroy(); video.pause(); video.removeAttribute('src'); video.onloadedmetadata = null; video.onerror = null } }, [source?.url, source?.is_hls, sourceIndex, sources.length])
+    const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
+    return attachMyTVPlayer(video, source, false, ready, fail)
+  }, [source?.url, source?.is_hls, sourceIndex, sources.length])
   useEffect(() => { const video = videoRef.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return; let frame = 0; let last = 0; const sample = now => { if (now - last > 800 && video.readyState >= 2 && video.videoWidth) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, 16, 10); const pixels = context.getImageData(0, 0, 16, 10).data; let r = 0, g = 0, b = 0, count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(20, Math.round(r / count))},${Math.max(20, Math.round(g / count))},${Math.max(20, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [item?.id, season, episode, onAmbientChange])
   const save = (completed = false, force = false) => { const video = videoRef.current; if (!video?.duration) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 10_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
   return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
