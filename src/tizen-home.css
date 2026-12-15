@@ -69,3 +69,35 @@
 /* Não deixa os escudos dos detalhes esportivos encolherem ou sumirem no celular. */
 .sports-team-header img{display:block!important;object-fit:contain!important;background:transparent!important}
 @media(max-width:760px){.sports-team-header img{width:36px!important;height:36px!important;min-width:36px!important;flex:0 0 36px!important}}
+
+/* A janela do Watch pode incluir a barra de título do atalho. */
+html, body, #root { background-color: #040711; }
+.tizen-home-shell {
+  --watch-top: env(safe-area-inset-top, 0px);
+  --watch-bottom: env(safe-area-inset-bottom, 0px);
+  min-height: 100dvh;
+}
+.tizen-home-shell .tizen-content {
+  min-height: inherit;
+  padding-top: calc(30px + var(--watch-top));
+  padding-bottom: calc(60px + var(--watch-bottom));
+}
+.tizen-home-shell .tizen-top { flex-wrap: wrap; }
+.tizen-home-shell .tizen-sidebar {
+  padding-top: calc(25px + var(--watch-top));
+  padding-bottom: calc(25px + var(--watch-bottom));
+  overflow-y: auto;
+}
+.tizen-home-shell .tizen-sidebar > * { flex-shrink: 0; }
+
+@media (display-mode: standalone) and (pointer: fine) and (hover: hover) {
+  .tizen-home-shell {
+    --watch-top: max(40px, env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px));
+  }
+}
+@media (max-width: 760px) {
+  .tizen-home-shell .tizen-content {
+    padding-top: calc(22px + var(--watch-top));
+    padding-bottom: calc(106px + var(--watch-bottom));
+  }
+}
