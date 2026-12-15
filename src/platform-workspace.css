@@ -1,1 +1,41 @@
 .platform-workspace{min-height:calc(100vh - 120px);padding:6px 0 30px}.platform-header{min-height:190px;display:flex;align-items:end;gap:18px;padding:24px;background:linear-gradient(90deg,#050711ef 0%,#050711ba 48%,#05071122),linear-gradient(110deg,var(--platform-color),transparent 68%);border-radius:18px}.platform-header>button{align-self:flex-start;border:1px solid #ffffff38;border-radius:9px;background:#061018b5;color:#fff;padding:9px 12px;font-weight:800}.platform-header>img{width:114px;height:114px;object-fit:contain;border-radius:18px;background:#ffffff12}.platform-header p{margin:0 0 6px;color:#c9e7ed;font-size:11px;font-weight:900;letter-spacing:.13em}.platform-header h2{margin:0;font-size:clamp(30px,5vw,56px)}.platform-rows{display:grid;gap:28px;margin-top:25px}.platform-rows section>h2{margin:0 0 12px;font-size:20px}.platform-rows section>div{display:flex;gap:12px;overflow-x:auto;padding:3px}.platform-loading{padding:70px 0;text-align:center;color:#b6c8ce}.platform-intro{position:fixed;z-index:20000;inset:0;overflow:hidden;background:#000}.platform-intro video{display:block;width:100vw;height:100vh;object-fit:cover;object-position:center center}@media(max-width:760px){.platform-workspace{min-height:auto;padding-bottom:20px}.platform-header{min-height:150px;gap:12px;padding:18px}.platform-header>img{width:80px;height:80px}.platform-header h2{font-size:31px}.platform-intro video{width:100vw;height:100dvh;object-position:center center}}
+
+.platform-header{background:none;flex-wrap:wrap;padding:16px 0;align-items:center;min-height:150px}
+.platform-header>img{width:145px;height:64px;object-fit:cover;background:none;border-radius:11px}
+.platform-rows,.media-rows,.media-details-content{grid-template-columns:minmax(0,1fr)}
+.platform-rows section,.media-rows section,.media-details-content section{min-width:0}
+.media-rows>section>div,.platform-rows section>div,.tizen-platforms,.tizen-features,.tizen-categories,
+.episode-list,.season-tabs,.media-related,.cast-list,.tizen-channel-row{
+  display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:thin;
+  scrollbar-color:#326477 transparent;user-select:none;overscroll-behavior-x:contain
+}
+.tizen-features>button,.tizen-platforms>button,.season-tabs>button,.tizen-categories>button{flex-shrink:0}
+.drag-row,.drag-row *{cursor:grabbing!important;scroll-snap-type:none!important}
+.media-rows .watch-media-card,.platform-rows .watch-media-card{
+  flex:0 0 clamp(154px,10.5vw,202px);width:auto;min-width:0
+}
+:is(.media-rows,.platform-rows) .watch-media-card :is(img,b){width:100%}
+:is(.media-rows,.platform-rows) .watch-media-card img{height:auto;aspect-ratio:2/3;object-fit:cover}
+.media-hero.catalog-banner{min-height:clamp(350px,40vh,480px);margin:25px 0 18px;gap:16px}
+.watch-unified:has(.catalog-banner) .tizen-backdrop{height:clamp(550px,65vh,820px);mask-image:linear-gradient(black 55%,transparent)}
+.banner-open{background:none;border:0;color:white;padding:0;text-align:left;width:fit-content;max-width:100%}
+.banner-logo{display:block;width:min(390px,60vw);height:128px;object-fit:contain;object-position:left center;filter:drop-shadow(0 3px 9px #0009)}
+.catalog-banner>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.banner-nav{display:flex;gap:4px}
+.banner-nav button{background:none;border:0;padding:9px 4px}
+.banner-nav button:after{content:"";display:block;background:#ffffff70;width:8px;height:8px;border-radius:8px}
+.banner-nav [aria-pressed=true]:after{width:24px;background:#3bdbfa}
+@media(max-width:760px){
+  .media-hero.catalog-banner{min-height:320px;margin:12px 0}
+  .banner-logo{height:100px}
+  .media-rows .watch-media-card,.platform-rows .watch-media-card{flex-basis:136px}
+  .platform-header{gap:12px}
+  .platform-header>button{flex-basis:100%;width:fit-content}
+}
+
+.favorites-row,.favorites-channel-row,.sports-row,.search-results>section>div,.media-watch-collections>section>div{
+  max-width:100%;overflow-x:auto;user-select:none;scrollbar-width:thin
+}
+.platform-rows>section,.media-rows>section,.search-results>section{max-width:100%;min-width:0}
+.media-hero.catalog-banner{grid-template-columns:minmax(0,1fr)}
+.banner-open h2{margin:0;overflow-wrap:anywhere}

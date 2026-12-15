@@ -151,7 +151,7 @@ function Watch({ token, account, logout, serviceStatus }) {
   const categories = useMemo(() => ['Todos', ...new Set([...serverCategories, ...channels.flatMap(channel => channel.categories || [])].filter(Boolean))], [channels, serverCategories])
   const navigate = (next, { preserveMedia = false } = {}) => {
     if (next !== section) showSectionLoading()
-    if ((next === 'movie' || next === 'series') && next !== section && !preserveMedia) setMediaSelection(null)
+    if ((next === 'movie' || next === 'series' || next === 'kids') && next !== section && !preserveMedia) setMediaSelection(null)
     if (next === 'sport' && next !== section) setSportSelection(null)
     setSection(next)
   }
@@ -170,7 +170,7 @@ function Watch({ token, account, logout, serviceStatus }) {
   if (section === 'live') return withTransition(<LiveWorkspace account={account} token={token} logout={logout} channels={channels} categories={categories} category={category} setCategory={setCategory} selected={selected} select={selectChannel} section={section} setSection={navigate} toggleFavorite={toggleFavorite} favorites={favorites} />)
   if (section === 'favorite') return withTransition(<FavoritesWorkspace account={account} token={token} logout={logout} favorites={favorites} catalog={catalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} toggleChannelFavorite={toggleFavorite} />)
   if (section === 'sport') return withTransition(<SportsWorkspace key={sportSelection?.id || 'sports'} account={account} token={token} logout={logout} sports={sports} channels={channels} section={section} setSection={navigate} initialMatch={sportSelection} />)
-  if (section === 'movie' || section === 'series') return withTransition(<MediaWorkspace key={`${section}-${mediaSelection?.id || 'catalog'}`} account={account} token={token} logout={logout} catalog={catalog} type={section === 'movie' ? 'movies' : 'series'} section={section} setSection={navigate} initialItem={mediaSelection} />)
+  if (section === 'movie' || section === 'series' || section === 'kids') return withTransition(<MediaWorkspace key={`${section}-${mediaSelection?.id || 'catalog'}`} account={account} token={token} logout={logout} catalog={catalog} type={section === 'kids' ? 'kids' : section === 'movie' ? 'movies' : 'series'} section={section} setSection={navigate} initialItem={mediaSelection} />)
   if (section === 'search') return withTransition(<SearchWorkspace account={account} logout={logout} channels={channels} sports={sports} suggestionCatalog={suggestionCatalog} section={section} setSection={navigate} onOpenChannel={selectChannel} onOpenMedia={openMedia} onOpenSport={openSport} />)
   return withTransition(<SettingsWorkspace account={account} logout={logout} section="settings" setSection={navigate} serviceStatus={serviceStatus} />)
 }
@@ -215,4 +215,5 @@ function App() {
   return <>{serviceAlert&&<aside className="service-alert"><b>Aviso de disponibilidade</b><p>{serviceAlert}</p></aside>}{token && account ? <Watch token={token} account={account} logout={logout} serviceStatus={serviceStatus} /> : <Login onToken={value => { localStorage.setItem(sessionKey, value); setToken(value); setState('checking') }} />}</>
 }
 
+import './catalog-scroll.js'
 createRoot(document.getElementById('root')).render(<App />)
