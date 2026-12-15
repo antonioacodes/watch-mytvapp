@@ -1,0 +1,15 @@
+.smart-rail{display:flex;gap:14px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#36dafa66 transparent;padding:5px 3px 12px;max-width:100%}
+.smart-rail button{cursor:pointer;color:inherit;text-align:left;border:0;background:none;padding:0;flex:none}
+.smart-rail button:is(:hover,:focus-visible){outline:2px solid #36dafa;outline-offset:1px;border-radius:12px}
+.smart-rail .smart-poster{width:clamp(116px,13vw,168px);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.smart-poster img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:12px;background:#111b28}
+.smart-poster b,.smart-live span span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35}
+.smart-rail .smart-live{display:flex;align-items:center;gap:16px;width:min(298px,76vw);min-height:118px;padding:14px;background:linear-gradient(115deg,#142431,#0a111c);box-shadow:inset 0 0 0 1px #ffffff24;border-radius:15px}
+.smart-live img{width:28%;height:66px;object-fit:contain}
+.smart-live>span{display:grid;gap:5px;min-width:0}
+.smart-live b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.smart-live small{background:#ce2646;color:white;font-size:10px;font-weight:800;border-radius:5px;padding:3px 7px;justify-self:start}
+.smart-live span span,.smart-switch small{color:#bacbd6;font-size:13px}
+.smart-switch{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:22px 0;cursor:pointer}
+.smart-switch small{display:block;margin-top:6px}
+.smart-switch input{accent-color:#36dafa;width:22px;height:22px;flex:none}

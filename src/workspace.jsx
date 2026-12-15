@@ -1,3 +1,4 @@
+import { useChannelTime } from './smart-home.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js'
 
@@ -108,8 +109,9 @@ function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
     }
 }
 
-function StreamVideo({ channel, token, onAmbientChange }) {
+function StreamVideo({ channel, token, onAmbientChange, accountId }) {
   const ref = useRef(null); const canvasRef = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [index, setIndex] = useState(0); const [kilobytes, setKilobytes] = useState(0); const [failed, setFailed] = useState(false); const [resolved, setResolved] = useState({}); const [resolutionFinished, setResolutionFinished] = useState(0); const [ambient, setAmbient] = useState('transparent')
+  useChannelTime(ref, accountId, channel?.id, token)
   const pending = (channel?.streams || []).filter(source => source?.needs_resolution)
   const resolving = pending.length > 0 && resolutionFinished < pending.length
   const sources = useMemo(() => (channel?.streams || []).filter(source => source?.url && (source.is_working !== false || resolved[source.id]) && (!source.needs_resolution || resolved[source.id])).map(source => resolved[source.id] ? { ...source, ...resolved[source.id], needs_resolution: false } : source).sort((a, b) => (a.availability_rank || 0) - (b.availability_rank || 0) || (a.effective_priority || 0) - (b.effective_priority || 0)), [channel, resolved])
@@ -164,7 +166,7 @@ function ChannelList({ channels, category, setCategory, categories, selected, se
 export function LiveWorkspace({ account, token, logout, channels, categories, category, setCategory, selected, select, section, setSection, toggleFavorite, favorites }) {
   const active = selected || channels[0]; const [ambient, setAmbient] = useState('rgb(42, 207, 240)'); const receiveAmbient = useCallback(color => setAmbient(color), [])
   const favored = favorites?.some(item => String(item.id) === String(active?.id))
-  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}>{active ? <section className="live-workspace live-ambient" style={{ '--video-ambient': ambient }}><div className="live-stage"><StreamVideo channel={active} token={token} onAmbientChange={receiveAmbient} /><div className="live-title"><span>● AO VIVO</span>{active.logo && <img src={active.logo} alt="" />}<h2>{active.name}</h2><button className={favored ? 'live-favorite active' : 'live-favorite'} onClick={() => toggleFavorite(active)} aria-label="Favoritar canal"><Heart filled={favored} /><b>{favored ? 'Favoritado' : 'Favoritar'}</b></button></div><Epg channel={active} /></div><ChannelList channels={channels} categories={categories} category={category} setCategory={setCategory} selected={active} select={select} /></section> : <div className="workspace-empty">Carregando canais…</div>}</TizenShell>
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout}>{active ? <section className="live-workspace live-ambient" style={{ '--video-ambient': ambient }}><div className="live-stage"><StreamVideo accountId={account.id} channel={active} token={token} onAmbientChange={receiveAmbient} /><div className="live-title"><span>● AO VIVO</span>{active.logo && <img src={active.logo} alt="" />}<h2>{active.name}</h2><button className={favored ? 'live-favorite active' : 'live-favorite'} onClick={() => toggleFavorite(active)} aria-label="Favoritar canal"><Heart filled={favored} /><b>{favored ? 'Favoritado' : 'Favoritar'}</b></button></div><Epg channel={active} /></div><ChannelList channels={channels} categories={categories} category={category} setCategory={setCategory} selected={active} select={select} /></section> : <div className="workspace-empty">Carregando canais…</div>}</TizenShell>
 }
 
 const sportsDateLabel = value => {
