@@ -111,7 +111,55 @@ function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
     }
 }
 
-function StreamVideo({ channel, token, onAmbientChange, accountId }) {
+function ReportButton({ token, title, kind, source, channel, overlay = false }) {
+  const dialog = useRef(null)
+  const snapshot = useRef(null)
+  const [reason, setReason] = useState('')
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  function open() {
+    snapshot.current = { title, kind, channel_id: channel?.id, stream_id: source?.id,
+      source_name: source?.name || source?.label || source?.quality || channel?.name || '',
+      source_url: source?.url || source?.source_url || '',
+      device: (navigator.userAgentData?.platform || navigator.platform || '') + ' · ' + navigator.userAgent }
+    setReason(''); setSent(false); setStatus('')
+    dialog.current.showModal()
+  }
+  async function send() {
+    if (busy || sent || !reason) return
+    setBusy(true)
+    try {
+      const response = await fetch(API + '/playback_report.php', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...snapshot.current, reason })
+      })
+      const result = await response.json()
+      if (!response.ok || !result.success) throw new Error(result.message || 'Falha ao enviar o reporte.')
+      setSent(true)
+      setStatus('Reporte #' + result.report_id + ' enviado. Obrigado!')
+    } catch (error) { setStatus(error.message || 'Tente novamente.') }
+    finally { setBusy(false) }
+  }
+  const buttonStyle = { border: '1px solid #ffffff45', borderRadius: 9, background: '#0a1423eb', padding: '9px 13px', color: 'white', cursor: 'pointer' }
+  return <>
+    <button type="button" style={{ ...buttonStyle, ...(overlay ? { position:'absolute', top:12, left:12, zIndex:5, fontSize:12 } : {}) }} onClick={open}>Reportar problema</button>
+    <dialog ref={dialog} onCancel={event => { if (busy) event.preventDefault() }} style={{ margin:'auto', width:'min(400px,90vw)', color:'white', background:'#0a1423', border:'1px solid #36465a', borderRadius:18, padding:24, textAlign:'left', pointerEvents:'auto' }}>
+      <h3>Reportar problema</h3>
+      <p style={{ color:'#b9cbd7', marginBlock:12 }}>{snapshot.current?.title || title}</p>
+      {!sent && ['Vídeo','Áudio','Não funciona'].map(value => <label key={value} style={{display:'flex',gap:12,padding:12,cursor:'pointer'}}>
+        <input type="radio" name="reason" disabled={busy} checked={value===reason} onChange={() => setReason(value)} />{value}
+      </label>)}
+      <p role="status">{status}</p>
+      <div style={{display:'flex',gap:10,marginTop:18,flexWrap:'wrap'}}>
+        <button type="button" style={buttonStyle} disabled={busy} onClick={() => dialog.current.close()}>{sent ? 'Fechar' : 'Cancelar'}</button>
+        {!sent && <button type="button" style={{...buttonStyle,background:'#38d8fc',color:'#041221',opacity:reason?1:.5}} disabled={!reason || busy} onClick={send}>{busy?'Enviando…':'Enviar reporte'}</button>}
+      </div>
+    </dialog>
+  </>
+}
+
+function StreamVideo({ channel, token, onAmbientChange, accountId, eventTitle }) {
   const ref = useRef(null); const canvasRef = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [index, setIndex] = useState(0); const [kilobytes, setKilobytes] = useState(0); const [failed, setFailed] = useState(false); const [resolved, setResolved] = useState({}); const [resolutionFinished, setResolutionFinished] = useState(0); const [ambient, setAmbient] = useState('transparent')
   useChannelTime(ref, accountId, channel?.id, token)
   const pending = (channel?.streams || []).filter(source => source?.needs_resolution)
@@ -124,8 +172,7 @@ function StreamVideo({ channel, token, onAmbientChange, accountId }) {
 
   }, [sources, index, resolving])
   useEffect(() => { const video = ref.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return undefined; let frame = 0; let last = 0; const sample = now => { if (now - last > 700 && video.readyState >= 2 && video.videoWidth > 0) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, canvas.width, canvas.height); const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data; let r = 0; let g = 0; let b = 0; let count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(24, Math.round(r / count))}, ${Math.max(24, Math.round(g / count))}, ${Math.max(24, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [channel?.id, onAmbientChange])
-  const report = async () => { try { await fetch(`${API}/stream_report.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ channel_id: channel.id, stream_id: sourceId(sources[index]) }) }); setState('Recebemos o aviso. Este canal entrou na fila de verificação.') } catch { setState('Não foi possível enviar o aviso agora.') } }
-  return <div className="watch-player" style={{ '--video-ambient': ambient }}><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={ref} controls playsInline /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(ref.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{state && <div className="watch-player-state">{failed ? <div className="player-failure"><strong>⚠</strong><h3>{state}</h3><p>Todas as fontes disponíveis foram testadas.</p><button onClick={report}>Reportar para verificação</button></div> : <div className="player-spinner" aria-label="Carregando transmissão" />}</div>}</div>
+  return <div className="watch-player" style={{ '--video-ambient': ambient }}><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={ref} controls playsInline />{!failed && <ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={sources[index] || channel.streams?.[index]} overlay />}<button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(ref.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{state && <div className="watch-player-state">{failed ? <div className="player-failure"><strong>⚠</strong><h3>{state}</h3><p>Todas as fontes disponíveis foram testadas.</p><ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={sources[index] || channel.streams?.[index]} /></div> : <div className="player-spinner" aria-label="Carregando transmissão" />}</div>}</div>
 }
 
 const sourceId = source => Number(source?.id || 0)
@@ -250,7 +297,7 @@ export function SportsWorkspace({ account, token, logout, sports, channels, sect
     </button>
   }
   return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={'https://acodes.pro/mytv_backend/assets/footballwallpaper.png'}>
-    {selected && <section className="sports-player" style={{ '--video-ambient': ambient }}><div className="sports-player-heading"><span className="red-live">{selected.match.isLive ? '● AO VIVO' : 'TRANSMISSÃO'}</span><h2>{selected.match.homeTeam} × {selected.match.awayTeam}</h2><button onClick={() => setSelected(null)}>Fechar</button></div><div className="sports-playback-layout"><div>{selected.channel ? <StreamVideo channel={selected.channel} token={token} onAmbientChange={receiveAmbient} /> : selected.loading ? <div className="player-spinner" aria-label="Carregando transmissão" /> : <div className="workspace-empty">A transmissão deste evento ainda não possui um canal vinculado.</div>}</div><SportsDetails fixtureId={selected.match.id} match={selected.match} /></div></section>}
+    {selected && <section className="sports-player" style={{ '--video-ambient': ambient }}><div className="sports-player-heading"><span className="red-live">{selected.match.isLive ? '● AO VIVO' : 'TRANSMISSÃO'}</span><h2>{selected.match.homeTeam} × {selected.match.awayTeam}</h2><button onClick={() => setSelected(null)}>Fechar</button></div><div className="sports-playback-layout"><div>{selected.channel ? <StreamVideo eventTitle={selected.match.homeTeam + ' × ' + selected.match.awayTeam} channel={selected.channel} token={token} onAmbientChange={receiveAmbient} /> : selected.loading ? <div className="player-spinner" aria-label="Carregando transmissão" /> : <div className="workspace-empty">A transmissão deste evento ainda não possui um canal vinculado.<ReportButton kind="Esporte" title={selected.match.homeTeam + ' × ' + selected.match.awayTeam} token={token} /></div>}</div><SportsDetails fixtureId={selected.match.id} match={selected.match} /></div></section>}
     <div className="sports-filter">{categories.map(item => <button key={item} className={item === sport ? 'active' : ''} onClick={() => setSport(item)}><SportCategoryIcon category={item} /><span>{item}</span></button>)}</div>
     {Object.keys(groups).length ? <div className="sports-groups">{Object.entries(groups).map(([group, items]) => <section key={group}><h2>{group}</h2><div className="sports-row">{items.map(match => card(match, group))}</div></section>)}</div> : <div className="workspace-empty">Não há eventos disponíveis neste momento.</div>}
   </TizenShell>
@@ -291,7 +338,7 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
   }, [source?.url, source?.is_hls, sourceIndex, sources.length])
   useEffect(() => { const video = videoRef.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return; let frame = 0; let last = 0; const sample = now => { if (now - last > 800 && video.readyState >= 2 && video.videoWidth) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, 16, 10); const pixels = context.getImageData(0, 0, 16, 10).data; let r = 0, g = 0, b = 0, count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(20, Math.round(r / count))},${Math.max(20, Math.round(g / count))},${Math.max(20, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [item?.id, season, episode, onAmbientChange])
   const save = (completed = false, force = false) => { const video = videoRef.current; if (!video?.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 10_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
-  return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
+  return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" />{!status && <ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} overlay />}<video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
 }
 
 const titleKey = item => mediaKind(item) + ':' + item.id
