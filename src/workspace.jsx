@@ -159,20 +159,141 @@ function ReportButton({ token, title, kind, source, channel, overlay = false }) 
   </>
 }
 
-function StreamVideo({ channel, token, onAmbientChange, accountId, eventTitle }) {
-  const ref = useRef(null); const canvasRef = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [index, setIndex] = useState(0); const [kilobytes, setKilobytes] = useState(0); const [failed, setFailed] = useState(false); const [resolved, setResolved] = useState({}); const [resolutionFinished, setResolutionFinished] = useState(0); const [ambient, setAmbient] = useState('transparent')
-  useChannelTime(ref, accountId, channel?.id, token)
-  const pending = (channel?.streams || []).filter(source => source?.needs_resolution)
-  const resolving = pending.length > 0 && resolutionFinished < pending.length
-  const sources = useMemo(() => (channel?.streams || []).filter(source => source?.url && (source.is_working !== false || resolved[source.id]) && (!source.needs_resolution || resolved[source.id])).map(source => resolved[source.id] ? { ...source, ...resolved[source.id], needs_resolution: false } : source).sort((a, b) => (a.availability_rank || 0) - (b.availability_rank || 0) || (a.effective_priority || 0) - (b.effective_priority || 0)), [channel, resolved])
-  useEffect(() => { setIndex(0); setKilobytes(0); setFailed(false); setResolved({}); setResolutionFinished(0); setAmbient('transparent'); onAmbientChange?.('transparent'); setState('Preparando transmissão…') }, [channel?.id])
-  useEffect(() => { let alive = true; setResolutionFinished(0); pending.forEach(source => fetch(`${API}/resolve_stream.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ stream_id: source.id }) }).then(response => response.ok ? response.json() : null).then(data => { const url = data?.proxy_url || data?.url; if (alive && data?.ok && url) setResolved(current => ({ ...current, [source.id]: { url, headers: data.headers || {} } })) }).catch(() => {}).finally(() => { if (alive) setResolutionFinished(value => value + 1) })); return () => { alive = false } }, [channel?.id, token])
-  useEffect(() => { const video = ref.current; const source = sources[index]; if (!video || !source) { if (resolving) { setState('Buscando uma fonte atualizada…'); return undefined } setFailed(true); setState('Nenhuma fonte online está disponível para este canal.'); return undefined } const next = () => { if (index + 1 < sources.length) { setState(`Tentando outra fonte (${index + 2}/${sources.length})…`); setIndex(value => value + 1) } else if (resolving) { setState('Buscando uma fonte atualizada…') } else { setFailed(true); setState('Canal temporariamente indisponível.') } };
-    return attachMyTVPlayer(video, source, true, () => { setFailed(false); setState('') }, next, amount => setKilobytes(value => value + amount))
+async function priority(token, content, source = '') {
+  if (!token) return ''
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), source ? 2000 : 350)
+  try {
+    const res = await fetch(API + '/source_priority', {
+      method: 'POST', signal: controller.signal,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, source })
+    })
+    return !source && res.ok ? (await res.json()).source : ''
+  } catch { return '' }
+  finally { clearTimeout(timer) }
+}
 
-  }, [sources, index, resolving])
+async function identifyVod(entry) {
+  if (!globalThis.crypto?.subtle) return entry
+  const path = (entry.url || '').split(/[?#]/)[0]
+  const key = JSON.stringify([entry.name, entry.title, path])
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  return { ...entry, priorityId: Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') }
+}
+
+function prefer(list, id) {
+  if (!id) return list
+  const winner = list.find(s => s.priorityId === id)
+  return winner ? [winner, ...list.filter(s => s !== winner)] : list
+}
+
+function firstFrame(video, confirm) {
+  let disposed = false, handle
+  const frame = () => {
+    if (disposed || video.error || !video.videoWidth || video.readyState < 2) return
+    stop()
+    confirm()
+  }
+  const fallback = () => {
+    const quality = video.getVideoPlaybackQuality?.()
+    if (!video.paused && video.currentTime > 0 &&
+        (quality?.totalVideoFrames > quality?.droppedVideoFrames || video.webkitDecodedFrameCount > 0)) frame()
+  }
+  function stop() {
+    disposed = true
+    video.removeEventListener('timeupdate', fallback)
+    if (handle != null) video.cancelVideoFrameCallback?.(handle)
+  }
+  if (video.requestVideoFrameCallback) handle = video.requestVideoFrameCallback(frame)
+  else video.addEventListener('timeupdate', fallback)
+  return stop
+}
+
+export function StreamVideo({ channel, token, onAmbientChange, accountId, eventTitle }) {
+  const ref = useRef(null); const canvasRef = useRef(null); const [state, setState] = useState('Preparando transmissão…'); const [kilobytes, setKilobytes] = useState(0); const [failed, setFailed] = useState(false); const [ambient, setAmbient] = useState('transparent')
+  useChannelTime(ref, accountId, channel?.id, token)
+  const [current, setCurrent] = useState(null)
+  useEffect(() => {
+    const video = ref.current
+    if (!video || !channel) return
+    const content = 'live:' + channel.id
+    const candidates = (channel.streams || [])
+      .filter(s => s.needs_resolution || (s.url && s.is_working !== false))
+      .map(s => ({ ...s, priorityId: String(s.id) }))
+      .sort((a,b) => (a.availability_rank || 0) - (b.availability_rank || 0) || (a.effective_priority || 0) - (b.effective_priority || 0))
+    let closed = false, detach, cancelFrame, watchdog, request
+    setCurrent(null); setFailed(false); setKilobytes(0); setState('Preparando transmissão…')
+    setAmbient('transparent'); onAmbientChange?.('transparent')
+    const clear = () => {
+      clearTimeout(watchdog)
+      cancelFrame?.()
+      detach?.()
+      detach = null
+      request?.abort()
+    }
+    async function start() {
+      const queue = candidates.length > 1 ? prefer(candidates, await priority(token, content)) : candidates
+      async function attempt() {
+        if (closed) return
+        clear()
+        let source = queue.shift()
+        if (!source) {
+          setState('Canal temporariamente indisponível.')
+          setFailed(true)
+          return
+        }
+        setCurrent(source)
+        setState('Preparando transmissão…')
+        if (source.needs_resolution) {
+          request = new AbortController()
+          const timer = setTimeout(() => request.abort(), 12000)
+          try {
+            const res = await fetch(API + '/resolve_stream.php', {
+              method: 'POST', signal: request.signal,
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ stream_id: source.id })
+            })
+            const data = res.ok && await res.json()
+            if (closed) return
+            const url = data?.proxy_url || data?.url
+            if (!data?.ok || !url) return attempt()
+            source = { ...source, url, headers: data.headers || {}, needs_resolution: false }
+            setCurrent(source)
+          } catch { return attempt() }
+          finally { clearTimeout(timer) }
+        }
+        let failed = false
+        const next = () => {
+          if (failed || closed) return
+          failed = true
+          Promise.resolve().then(attempt)
+        }
+        detach = attachMyTVPlayer(video, source, true, () => setState(''), next, amount => setKilobytes(n => n + amount))
+        cancelFrame = firstFrame(video, () => {
+          clearTimeout(watchdog)
+          if (!closed && !failed && candidates.length > 1) priority(token, content, source.priorityId)
+        })
+        watchdog = setTimeout(() => {
+          if (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback))) next()
+        }, 15000)
+      }
+      await attempt()
+    }
+    start()
+    return () => { closed = true; clear() }
+  }, [channel?.id, token, channel?.streams?.length])
+
+
+
+
+
+
+
+
+
   useEffect(() => { const video = ref.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return undefined; let frame = 0; let last = 0; const sample = now => { if (now - last > 700 && video.readyState >= 2 && video.videoWidth > 0) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, canvas.width, canvas.height); const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data; let r = 0; let g = 0; let b = 0; let count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(24, Math.round(r / count))}, ${Math.max(24, Math.round(g / count))}, ${Math.max(24, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [channel?.id, onAmbientChange])
-  return <div className="watch-player" style={{ '--video-ambient': ambient }}><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={ref} controls playsInline />{!failed && <ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={sources[index] || channel.streams?.[index]} overlay />}<button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(ref.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{state && <div className="watch-player-state">{failed ? <div className="player-failure"><strong>⚠</strong><h3>{state}</h3><p>Todas as fontes disponíveis foram testadas.</p><ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={sources[index] || channel.streams?.[index]} /></div> : <div className="player-spinner" aria-label="Carregando transmissão" />}</div>}</div>
+  return <div className="watch-player" style={{ '--video-ambient': ambient }}><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" /><video ref={ref} controls playsInline />{!failed && <ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={current} overlay />}<button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(ref.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{state && <div className="watch-player-state">{failed ? <div className="player-failure"><strong>⚠</strong><h3>{state}</h3><p>Todas as fontes disponíveis foram testadas.</p><ReportButton token={token} title={eventTitle || channel.name} kind={eventTitle ? 'Esporte' : 'TV ao vivo'} channel={channel} source={current} /></div> : <div className="player-spinner" aria-label="Carregando transmissão" />}</div>}</div>
 }
 
 const sourceId = source => Number(source?.id || 0)
@@ -327,15 +448,31 @@ function RatingBadge({ source, value }) { const number = Number(value); if (!Num
 function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientChange, onProgress, resumePosition = 0, nextEpisode = null, onNextEpisode }) {
   const videoRef = useRef(null); const canvasRef = useRef(null); const resumedRef = useRef(false); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
   useEffect(() => { resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
-  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash).map(entry => ({ ...entry, url: entry.proxy_url })); console.info('[MyTV VOD] resposta de fontes', { received: data?.streams?.length || 0, playable: playable.length, response: data }); setSources(playable); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token])
+  const content = mediaType === 'tv' ? 'series:' + item.imdb_id + ':' + season + ':' + episode : 'movie:' + item.imdb_id
+  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
+    const ranked = prefer(identified, await hint)
+    if (!alive) return
+    setSources(ranked.map(entry => ({ ...entry, url: entry.proxy_url }))); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token])
   useEffect(() => { const video = videoRef.current; if (!video || !source?.url) return;
     // O elemento <video> é reutilizado entre episódios. Sem limpar a posição
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
     // episódio é marcado como concluído sem ter sido visto.
     try { video.pause(); video.removeAttribute('src'); video.load(); video.currentTime = 0 } catch {}
     const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
-    return attachMyTVPlayer(video, source, false, ready, fail)
-  }, [source?.url, source?.is_hls, sourceIndex, sources.length])
+    let failed = false
+    const detach = attachMyTVPlayer(video, source, false, ready, reason => { if (!failed) { failed = true; fail(reason) } })
+    const startup = setTimeout(() => {
+      if (!failed && sourceIndex + 1 < sources.length && (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
+        failed = true
+        fail('first-frame-timeout')
+      }
+    }, 20000)
+    const stop = firstFrame(video, () => {
+      clearTimeout(startup)
+      if (!failed && sources.length > 1 && source.priorityId) priority(token, content, source.priorityId)
+    })
+    return () => { clearTimeout(startup); stop(); detach() }
+  }, [source?.url, source?.is_hls, sourceIndex, sources.length, token, content])
   useEffect(() => { const video = videoRef.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return; let frame = 0; let last = 0; const sample = now => { if (now - last > 800 && video.readyState >= 2 && video.videoWidth) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, 16, 10); const pixels = context.getImageData(0, 0, 16, 10).data; let r = 0, g = 0, b = 0, count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(20, Math.round(r / count))},${Math.max(20, Math.round(g / count))},${Math.max(20, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [item?.id, season, episode, onAmbientChange])
   const save = (completed = false, force = false) => { const video = videoRef.current; if (!video?.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 10_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
   return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" />{!status && <ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} overlay />}<video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
