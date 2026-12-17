@@ -272,7 +272,7 @@ export function StreamVideo({ channel, token, onAmbientChange, accountId, eventT
         detach = attachMyTVPlayer(video, source, true, () => setState(''), next, amount => setKilobytes(n => n + amount))
         cancelFrame = firstFrame(video, () => {
           clearTimeout(watchdog)
-          if (!closed && !failed && candidates.length > 1) priority(token, content, source.priorityId)
+          if (!closed && !failed && source.id != null) priority(token, content, source.priorityId)
         })
         watchdog = setTimeout(() => {
           if (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback))) next()
@@ -469,7 +469,7 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     }, 20000)
     const stop = firstFrame(video, () => {
       clearTimeout(startup)
-      if (!failed && sources.length > 1 && source.priorityId) priority(token, content, source.priorityId)
+      if (!failed && source.priorityId) priority(token, content, source.priorityId)
     })
     return () => { clearTimeout(startup); stop(); detach() }
   }, [source?.url, source?.is_hls, sourceIndex, sources.length, token, content])
