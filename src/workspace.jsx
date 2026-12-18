@@ -449,22 +449,29 @@ function RatingBadge({ source, value }) { const number = Number(value); if (!Num
 
 function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientChange, onProgress, resumePosition = 0, nextEpisode = null, onNextEpisode }) {
   const videoRef = useRef(null); const canvasRef = useRef(null); const resumedRef = useRef(false); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
+  const [fullFor, setFullFor] = useState(null)
   useEffect(() => { resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
   const content = mediaType === 'tv' ? 'series:' + item.imdb_id + ':' + season + ':' + episode : 'movie:' + item.imdb_id
-  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
+  const quick = fullFor !== content
+  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } if (quick) params.set('fast','1'); fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
     const ranked = prefer(identified, await hint)
     if (!alive) return
-    setSources(ranked.map(entry => ({ ...entry, url: entry.proxy_url }))); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token])
+    const partial = quick && data?.partial === true
+    if (partial && !ranked.length) { setFullFor(content); return }
+    setSources(ranked.map(entry => ({ ...entry, partial, url: entry.proxy_url }))); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token, quick])
   useEffect(() => { const video = videoRef.current; if (!video || !source?.url) return;
     // O elemento <video> é reutilizado entre episódios. Sem limpar a posição
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
     // episódio é marcado como concluído sem ter sido visto.
     try { video.pause(); video.removeAttribute('src'); video.load(); video.currentTime = 0 } catch {}
-    const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
+    const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else if (source.partial) {
+      setStatus('Buscando outras fontes…')
+      setFullFor(content)
+    } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
     let failed = false
     const detach = attachMyTVPlayer(video, source, false, ready, reason => { if (!failed) { failed = true; if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true); fail(reason) } })
     const startup = setTimeout(() => {
-      if (!failed && sourceIndex + 1 < sources.length && (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
+      if (!failed && (source.partial || sourceIndex + 1 < sources.length) && (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
         failed = true
         if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true)
         fail('first-frame-timeout')
