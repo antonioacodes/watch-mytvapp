@@ -69,7 +69,8 @@ function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
     const nativeError = () => fail({ type: 'native-video-error', mediaError: video.error?.message || video.error?.code })
     const hlsSource = isHlsStream(source) || (live && source.is_hls !== false && !/\.(mp4|webm)(?:$|[?#])/i.test(source.url))
 
-    if (hlsSource && Hls.isSupported()) {
+    const useNative = source.directFrost && video.canPlayType('application/vnd.apple.mpegurl')
+    if (hlsSource && !useNative && Hls.isSupported()) {
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: live,
@@ -447,18 +448,32 @@ const contentRating = value => { const code = String(value || '').trim().toUpper
 const contentRatingNode = info => { const row = document.createElement('div'); row.className = 'content-rating'; const badge = document.createElement('b'); badge.className = 'content-rating-badge rating-' + info.tone; if (/^TV-/.test(info.code)) { badge.classList.add('rating-tv'); const top = document.createElement('span'); top.textContent = 'TV'; const bottom = document.createElement('span'); bottom.textContent = info.code.slice(3); badge.append(top, bottom) } else badge.textContent = info.code; const copy = document.createElement('span'); const title = document.createElement('strong'); title.textContent = info.title; const text = document.createElement('small'); text.textContent = info.text; copy.append(title, text); row.append(badge, copy); return row }
 function RatingBadge({ source, value }) { const number = Number(value); if (!Number.isFinite(number)) return null; const spec = { imdb: ['IMDb', 'imdb'], tmdb: ['TMDB', 'tmdb'], trakt: ['✓', 'trakt'], tomatoes: ['●', 'tomatoes'], audience: ['⌁', 'audience'], metacritic: ['m', 'metacritic'] }[source]; if (!spec) return null; const suffix = ['tomatoes', 'audience'].includes(source) ? '%' : ''; const label = { imdb: 'IMDb', tmdb: 'TMDB', trakt: 'Trakt', tomatoes: 'Rotten Tomatoes — crítica', audience: 'Rotten Tomatoes — público', metacritic: 'Metacritic' }[source]; return <span className={`rating-badge rating-${spec[1]}`} title={label}><i aria-hidden="true">{spec[0]}</i><b>{number.toLocaleString('pt-BR', { maximumFractionDigits: source === 'imdb' ? 1 : 0 })}{suffix}</b></span> }
 
+function watchVodRoute(entry) {
+  if (!entry || entry.infoHash) return null
+  if (/^froststream(?:\s|\/|$)/i.test(String(entry.name || '').trim())) {
+    try {
+      const url = new URL(entry.url)
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        return { ...entry, directFrost: true }
+      }
+    } catch { /* Use the signed proxy if available. */ }
+  }
+  return entry.proxy_url ? entry : null
+}
+
 function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientChange, onProgress, resumePosition = 0, nextEpisode = null, onNextEpisode }) {
   const videoRef = useRef(null); const canvasRef = useRef(null); const resumedRef = useRef(false); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
   const [fullFor, setFullFor] = useState(null)
-  useEffect(() => { resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
+  const retryPosition = useRef(0)
+  useEffect(() => { retryPosition.current = 0; resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
   const content = mediaType === 'tv' ? 'series:' + item.imdb_id + ':' + season + ':' + episode : 'movie:' + item.imdb_id
   const quick = fullFor !== content
-  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } if (quick) params.set('fast','1'); fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).filter(entry => entry?.proxy_url && !entry?.infoHash); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
+  useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } if (quick) params.set('fast','1'); fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).map(watchVodRoute).filter(Boolean); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
     const ranked = prefer(identified, await hint)
     if (!alive) return
     const partial = quick && data?.partial === true
     if (partial && !ranked.length) { setFullFor(content); return }
-    setSources(ranked.map(entry => ({ ...entry, partial, url: entry.proxy_url }))); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token, quick])
+    setSources(ranked.map(entry => ({ ...entry, partial, url: entry.directFrost ? entry.url : entry.proxy_url }))); setStatus(playable.length ? '' : data?.streams?.length ? 'A fonte não foi preparada para reprodução no navegador.' : 'Nenhuma fonte de reprodução está disponível agora.') }).catch(error => { console.error('[MyTV VOD] falha ao consultar fontes', error); if (alive) setStatus('Não foi possível consultar as fontes agora.') }); return () => { alive = false } }, [item?.imdb_id, mediaType, season, episode, token, quick])
   useEffect(() => { const video = videoRef.current; if (!video || !source?.url) return;
     // O elemento <video> é reutilizado entre episódios. Sem limpar a posição
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
@@ -467,16 +482,34 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else if (source.partial) {
       setStatus('Buscando outras fontes…')
       setFullFor(content)
-    } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
+    } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (retryPosition.current > 0) {
+      try { video.currentTime = retryPosition.current } catch {}
+      retryPosition.current = 0
+      resumedRef.current = true
+    } else if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
     let failed = false
-    const detach = attachMyTVPlayer(video, source, false, ready, reason => { if (!failed) { failed = true; if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true); fail(reason) } })
-    const startup = setTimeout(() => {
-      if (!failed && (source.partial || sourceIndex + 1 < sources.length) && (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
-        failed = true
-        if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true)
-        fail('first-frame-timeout')
+    const retryProxy = source.directFrost && source.proxy_url && source.proxy_url !== source.url
+    const failRoute = reason => {
+      if (failed) return
+      failed = true
+      if (retryProxy) {
+        retryPosition.current = video.currentTime || 0
+        setStatus('Tentando a mesma fonte pelo proxy…')
+        setSources(list => list.map(entry => entry === source
+          ? { ...entry, directFrost: false, url: entry.proxy_url }
+          : entry))
+        return
       }
-    }, 20000)
+      if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true)
+      fail(reason)
+    }
+    const detach = attachMyTVPlayer(video, source, false, ready, failRoute)
+    const startup = setTimeout(() => {
+      if ((retryProxy || source.partial || sourceIndex + 1 < sources.length || source.directFrost) &&
+          (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
+        failRoute('first-frame-timeout')
+      }
+    }, retryProxy ? 10000 : 20000)
     const stop = firstFrame(video, () => {
       clearTimeout(startup)
       if (!failed && source.priorityId) priority(token, content, source.priorityId)
