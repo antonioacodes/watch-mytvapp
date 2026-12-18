@@ -48,7 +48,7 @@ export function TizenShell({ account, section, setSection, logout, children, bac
 const isHlsStream = source => Boolean(source?.is_hls || /\.(?:m3u8|m3u|txt)(?:$|[?#])/i.test(String(source?.url || '')))
 const browserSafeHeaders = source => Object.fromEntries(Object.entries(source?.headers || {}).filter(([name]) => !['user-agent', 'referer', 'origin', 'host'].includes(name.toLowerCase())))
 
-function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
+function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes, startPosition = 0) {
     let hls
     let cleaned = false
     let recoveredMediaError = false
@@ -60,19 +60,24 @@ function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
     }
     const done = () => {
       if (cleaned || failed) return
-      onReady()
-      video.play().catch(error => {
-        if (!['NotAllowedError', 'AbortError'].includes(error.name)) fail(error.name)
-      })
+      const play = () => {
+        if (cleaned || failed) return
+        video.play().catch(error => {
+          if (!['NotAllowedError', 'AbortError'].includes(error.name)) fail(error.name)
+        })
+      }
+      if (live) { onReady(); play() }
+      else onReady(play)
     }
     video.addEventListener('loadedmetadata', done, { once: true })
-    const nativeError = () => fail({ type: 'native-video-error', mediaError: video.error?.message || video.error?.code })
+    const nativeError = () => fail({ type: 'native-video-error', mediaError: video.error?.code })
     const hlsSource = isHlsStream(source) || (live && source.is_hls !== false && !/\.(mp4|webm)(?:$|[?#])/i.test(source.url))
 
     const useNative = source.directFrost && video.canPlayType('application/vnd.apple.mpegurl')
     if (hlsSource && !useNative && Hls.isSupported()) {
       hls = new Hls({
         enableWorker: true,
+        ...(!live && startPosition > 0 ? { startPosition } : {}),
         lowLatencyMode: live,
         backBufferLength: 30,
         maxBufferLength: 30,
@@ -94,7 +99,7 @@ function attachMyTVPlayer(video, source, live, onReady, onFatalError, onBytes) {
           hls.recoverMediaError()
           return
         }
-        fail({ type: data.type, details: data.details, response: data.response })
+        fail({ type: data.type, details: data.details, http: data.response?.code })
       })
     } else if (!hlsSource || video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = source.url
@@ -491,35 +496,36 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
     // episódio é marcado como concluído sem ter sido visto.
     restoring.current = true
-    try { video.pause(); video.removeAttribute('src'); video.load(); video.currentTime = 0 } catch {}
-    const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else if (source.partial) {
+    try { video.pause(); video.removeAttribute('src'); video.load() } catch {}
+    const fail = reason => { if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else if (source.partial) {
       setStatus('Buscando outras fontes…')
       setFullFor(content)
     } else setStatus('Não foi possível iniciar esta reprodução.') }
     let failed = false
-    let readyToSeek = false
-    let target = checkpoint.current
+    let beginPlayback
+    const target = checkpoint.current
     let lastMovement = Date.now()
     let previous = -1
+    let lastSeek = -Infinity
     const restore = () => {
-      if (failed || !readyToSeek || !restoring.current || video.readyState < 1) return
-      const duration = video.duration
-      if (Number.isFinite(duration) && duration > 0 && target >= duration) target = 0
-      if (target > 0 && Math.abs(video.currentTime - target) > 1.5) {
-        if (!video.seeking) {
-          try { video.currentTime = target } catch { /* retry after data arrives */ }
-        }
+      if (failed || !beginPlayback || !restoring.current || video.readyState < 1 || video.seeking) return
+      // A manifest can temporarily advertise only its first segment.
+      // Never turn a short initial duration into a seek to zero.
+      if (target > 0 && Math.abs(video.currentTime - target) > 0.25) {
+        if (Date.now() - lastSeek < 2000) return
+        if (Number.isFinite(video.duration) && video.duration <= target) return
+        lastSeek = Date.now()
+        try { video.currentTime = target } catch { /* wait for seekable data */ }
         return
       }
-      if (!video.seeking) {
-        restoring.current = false
-        lastMovement = Date.now()
-        checkpoint.current = video.currentTime
-        setStatus('')
-      }
+      restoring.current = false
+      lastMovement = Date.now()
+      previous = video.currentTime
+      setStatus('')
+      beginPlayback()
     }
-    const ready = () => { readyToSeek = true; restore() }
-    const seekEvents = ['loadeddata','canplay','seeked','durationchange','playing']
+    const ready = play => { beginPlayback = play; restore() }
+    const seekEvents = ['loadeddata','canplay','seeked','durationchange','progress','playing']
     seekEvents.forEach(event => video.addEventListener(event, restore))
     const remember = () => {
       if (!restoring.current && !video.seeking && !video.ended && video.currentTime > 0) {
@@ -530,6 +536,12 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     const retryProxy = source.directFrost && source.proxy_url && source.proxy_url !== source.url
     const failRoute = reason => {
       if (failed) return
+      console.warn('[MyTV VOD]', JSON.stringify({
+        source: sourceIndex + 1, route: source.directFrost ? 'direct' : 'proxy',
+        type: reason?.type || String(reason), code: reason?.mediaError || reason?.details,
+        http: reason?.http, target, current: video.currentTime, duration: video.duration,
+        seeking: video.seeking, restoring: restoring.current, ready: video.readyState
+      }))
       remember()
       save(false, true)
       restoring.current = true
@@ -550,17 +562,19 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
       report(source, true)
       fail(reason)
     }
-    const detach = attachMyTVPlayer(video, source, false, ready, failRoute)
-    const startup = setTimeout(() => {
-      if ((retryProxy || source.partial || sourceIndex + 1 < sources.length || source.directFrost) &&
-          (video.readyState < 2 || (!video.paused && (!video.videoWidth || video.requestVideoFrameCallback)))) {
-        failRoute('first-frame-timeout')
-      }
-    }, retryProxy ? 10000 : 20000)
-    const stop = firstFrame(video, () => {
-      clearTimeout(startup)
-      if (!failed) report(source, false)
-    })
+    const detach = attachMyTVPlayer(video, source, false, ready, failRoute, undefined, target)
+    let confirmed = false
+    const confirm = () => {
+      if (failed || confirmed || restoring.current || video.seeking || video.paused || video.readyState < 2 || !video.videoWidth) return
+      confirmed = true
+      report(source, false)
+    }
+    const stop = firstFrame(video, confirm)
+    video.addEventListener('timeupdate', confirm)
+    const flushPosition = () => { remember(); save(false, true, video) }
+    const onHidden = () => { if (document.hidden) flushPosition() }
+    window.addEventListener('pagehide', flushPosition)
+    document.addEventListener('visibilitychange', onHidden)
     const watchdog = setInterval(() => {
       if (failed) return
       restore()
@@ -573,7 +587,7 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
         previous = video.currentTime
         lastMovement = Date.now()
       }
-      if (Date.now() - lastMovement > 12000) failRoute('stalled')
+      if (Date.now() - lastMovement > (restoring.current ? 22000 : 15000)) failRoute(restoring.current ? 'resume-timeout' : 'stalled')
     }, 1000)
     return () => {
       remember()
@@ -581,7 +595,9 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
       restoring.current = true
       failed = true
       clearInterval(watchdog)
-      clearTimeout(startup)
+      window.removeEventListener('pagehide', flushPosition)
+      document.removeEventListener('visibilitychange', onHidden)
+      video.removeEventListener('timeupdate', confirm)
       seekEvents.forEach(event => video.removeEventListener(event, restore))
       video.removeEventListener('timeupdate', remember)
       stop()
@@ -589,7 +605,7 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     }
   }, [source, sourceIndex, sources.length, token, content, retry])
   useEffect(() => { const video = videoRef.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return; let frame = 0; let last = 0; const sample = now => { if (now - last > 800 && video.readyState >= 2 && video.videoWidth) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, 16, 10); const pixels = context.getImageData(0, 0, 16, 10).data; let r = 0, g = 0, b = 0, count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(20, Math.round(r / count))},${Math.max(20, Math.round(g / count))},${Math.max(20, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [item?.id, season, episode, onAmbientChange])
-  const save = (completed = false, force = false, video = videoRef.current) => { if (restoring.current || !Number.isFinite(video?.duration) || !video.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 15_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; if (lastPayload.current?.completed || (lastPayload.current?.position_seconds === payload.position_seconds && !completed)) return; lastPayload.current = payload; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
+  const save = (completed = false, force = false, video = videoRef.current) => { if (restoring.current || !Number.isFinite(video?.duration) || !video.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 10_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; if (lastPayload.current?.completed || (lastPayload.current?.position_seconds === payload.position_seconds && !completed)) return; lastPayload.current = payload; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
   return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" />{!status && <ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} overlay />}<video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); save(false, true); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
 }
 
@@ -698,7 +714,7 @@ export function MediaWorkspace({ account, token, logout, catalog, type, section,
   }).catch(() => { if (active) setHistoryReady(null) }).finally(() => clearTimeout(timeout))
   return () => { active = false; clearTimeout(timeout); controller.abort() } }, [token, historyAttempt])
   useEffect(() => { if (!selected?.id) return; const kind = mediaKind(selected); const controller = new AbortController(); const isNewTitle = loadedMediaId.current !== selected.id; if (isNewTitle) { setDetails(null); setLogo(''); setPlaying(null); setAmbient('transparent') } else if (kind === 'tv') setEpisodesLoading(true); const query = `id=${encodeURIComponent(selected.id)}&type=${kind}${kind === 'tv' ? `&season_number=${encodeURIComponent(season)}` : ''}`; Promise.all([fetch(`${API}/get_media_details.php?${query}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null), fetch(`${API}/get_imdb_rating.php?id=${encodeURIComponent(selected.id)}&type=${kind}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null), fetch(`${API}/get_media_logo.php?id=${encodeURIComponent(selected.id)}&type=${kind}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)]).then(([info, rating, logoData]) => { if (!controller.signal.aborted) { if (info?.item) { setDetails(info); loadedMediaId.current = selected.id } setRatings(rating?.ratings || {}); setLogo(logoData?.logo_url || ''); setEpisodesLoading(false) } }).catch(() => { if (!controller.signal.aborted) setEpisodesLoading(false) }); return () => controller.abort() }, [selected?.id, selected?.media_type, season])
-  const kind = selected ? mediaKind(selected) : type === 'series' ? 'tv' : 'movie'; const item = details?.item || selected; const title = mediaTitle(item); const cardMeta = { title, poster_url: item?.poster_thumb_url || item?.poster_url || '', backdrop_url: item?.backdrop_large_url || item?.backdrop_url || '' }; const progressFor = (seasonNumber = 0, episodeNumber = 0) => state.progress.find(row => mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number) === mediaProgressKey(kind, item?.id, seasonNumber, episodeNumber)); const favorite = state.favorites.some(row => row.media_type === kind && Number(row.tmdb_id) === Number(item?.id)); const setFavorite = async () => { const value = !favorite; setState(current => ({ ...current, favorites: value ? [{ media_type: kind, tmdb_id: item.id, ...cardMeta }, ...current.favorites] : current.favorites.filter(row => !(row.media_type === kind && Number(row.tmdb_id) === Number(item.id))) })); try { await fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'favorite', media_type: kind, tmdb_id: item.id, favorite: value, ...cardMeta }) }) } catch {} }; const saveProgress = async values => { const row = { media_type: kind, tmdb_id: item.id, season_number: playing?.season || 0, episode_number: playing?.episode || 0, ...cardMeta, ...values, ...(values.completed && nextEpisode ? {next_season: Number(nextEpisode.season_number || season), next_episode: Number(nextEpisode.episode_number)} : {}), completed_at: values.completed ? new Date().toISOString() : null, updated_at: new Date().toISOString() }; setState(current => ({ ...current, progress: [...(row.next_episode ? [{...row, season_number: row.next_season, episode_number: row.next_episode, completed: false, completed_at: null, position_seconds: 0, duration_seconds: 0}] : []), row, ...current.progress.filter(itemState => mediaProgressKey(itemState.media_type, itemState.tmdb_id, itemState.season_number, itemState.episode_number) !== mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number))] })); try { await fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'progress', ...row }) }) } catch {} }
+  const kind = selected ? mediaKind(selected) : type === 'series' ? 'tv' : 'movie'; const item = details?.item || selected; const title = mediaTitle(item); const cardMeta = { title, poster_url: item?.poster_thumb_url || item?.poster_url || '', backdrop_url: item?.backdrop_large_url || item?.backdrop_url || '' }; const progressFor = (seasonNumber = 0, episodeNumber = 0) => state.progress.find(row => mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number) === mediaProgressKey(kind, item?.id, seasonNumber, episodeNumber)); const favorite = state.favorites.some(row => row.media_type === kind && Number(row.tmdb_id) === Number(item?.id)); const setFavorite = async () => { const value = !favorite; setState(current => ({ ...current, favorites: value ? [{ media_type: kind, tmdb_id: item.id, ...cardMeta }, ...current.favorites] : current.favorites.filter(row => !(row.media_type === kind && Number(row.tmdb_id) === Number(item.id))) })); try { await fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'favorite', media_type: kind, tmdb_id: item.id, favorite: value, ...cardMeta }) }) } catch {} }; const saveProgress = async values => { const row = { media_type: kind, tmdb_id: item.id, season_number: playing?.season || 0, episode_number: playing?.episode || 0, ...cardMeta, ...values, ...(values.completed && nextEpisode ? {next_season: Number(nextEpisode.season_number || season), next_episode: Number(nextEpisode.episode_number)} : {}), completed_at: values.completed ? new Date().toISOString() : null, updated_at: new Date().toISOString() }; setState(current => ({ ...current, progress: [...(row.next_episode ? [{...row, season_number: row.next_season, episode_number: row.next_episode, completed: false, completed_at: null, position_seconds: 0, duration_seconds: 0}] : []), row, ...current.progress.filter(itemState => mediaProgressKey(itemState.media_type, itemState.tmdb_id, itemState.season_number, itemState.episode_number) !== mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number))] })); try { const res = await fetch(`${API}/watch_media_state.php`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'progress', ...row }) }); if (!res.ok) console.warn('[MyTV progress]', res.status) } catch { console.warn('[MyTV progress] offline') } }
   const open = (seasonNumber = 0, episodeNumber = 0) => setPlaying({ season: seasonNumber, episode: episodeNumber }); const resume = kind === 'tv' ? (Number(latest?.season_number) === season ? latest : null) : progressFor(); const backdrop = item?.backdrop_large_url || item?.backdrop_url || selected?.backdrop_url || hero?.backdrop_url || ''
   useEffect(() => { if (!details || !item) return; const host = document.querySelector('.media-details-page .media-ratings'); if (!host) return; const values = { ...ratings }; if (values.imdb == null && (item.imdb_rating || item.vote_average)) values.imdb = item.imdb_rating || item.vote_average; const brands = { imdb: ['IMDb', 'IMDb'], tmdb: ['TMDB', 'TMDB'], trakt: ['✓', 'Trakt'], tomatoes: ['●', 'Rotten Tomatoes — crítica'], audience: ['⌁', 'Rotten Tomatoes — público'], metacritic: ['m', 'Metacritic'] }; host.replaceChildren(...['imdb', 'tmdb', 'trakt', 'tomatoes', 'audience', 'metacritic'].flatMap(source => { const value = Number(values[source]); if (!Number.isFinite(value)) return []; const badge = document.createElement('span'); badge.className = `rating-badge rating-${source}`; badge.title = brands[source][1]; const mark = document.createElement('i'); mark.textContent = brands[source][0]; const score = document.createElement('b'); score.textContent = `${value.toLocaleString('pt-BR', { maximumFractionDigits: source === 'imdb' ? 1 : 0 })}${source === 'tomatoes' || source === 'audience' ? '%' : ''}`; badge.append(mark, score); return [badge] })); }, [details, ratings, item, playing])
   useEffect(() => { const list = document.querySelector('.media-details-page .episode-list'); if (list) list.classList.toggle('is-loading', episodesLoading) }, [episodesLoading, details])
