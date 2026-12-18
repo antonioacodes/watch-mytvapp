@@ -160,7 +160,7 @@ function ReportButton({ token, title, kind, source, channel, overlay = false }) 
   </>
 }
 
-async function priority(token, content, source = '', failed = false) {
+async function priority(token, content, source = '', failed = false, provider = '') {
   if (!token) return ''
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), source ? 2000 : 350)
@@ -168,7 +168,7 @@ async function priority(token, content, source = '', failed = false) {
     const res = await fetch(API + '/source_priority', {
       method: 'POST', signal: controller.signal,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, source, ...(failed ? {failed:'1'} : {}) })
+      body: JSON.stringify({ content, source, ...(provider && content.startsWith("series:") ? {provider} : {}), ...(failed ? {failed:'1'} : {}) })
     })
     return !source && res.ok ? await res.json() : ''
   } catch { return '' }
@@ -186,7 +186,11 @@ async function identifyVod(entry) {
 function prefer(list, hints) {
   if (!hints) return list
   const blocked = new Set(hints.blocked?.split(',') || [])
-  const rank = s => blocked.has(s.priorityId) ? 2 : hints.source && s.priorityId === hints.source ? 0 : 1
+  const rank = s => {
+    if (blocked.has(s.priorityId)) return 5
+    const matched = hints.provider && hints.provider === s.provider_id
+    return (matched ? 0 : 2) + (hints.source && s.priorityId === hints.source ? 0 : 1)
+  }
   return [...list].sort((a,b) => rank(a) - rank(b))
 }
 
@@ -462,10 +466,18 @@ function watchVodRoute(entry) {
 }
 
 function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientChange, onProgress, resumePosition = 0, nextEpisode = null, onNextEpisode }) {
-  const videoRef = useRef(null); const canvasRef = useRef(null); const resumedRef = useRef(false); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
+  const videoRef = useRef(null); const canvasRef = useRef(null); const restoring = useRef(true); const lastSavedRef = useRef(-10); const progressQueueRef = useRef(Promise.resolve()); const [sources, setSources] = useState([]); const [sourceIndex, setSourceIndex] = useState(0); const [status, setStatus] = useState('Buscando fontes…'); const [alertState, setAlertState] = useState(''); const [ambient, setAmbient] = useState('transparent'); const [showNext, setShowNext] = useState(false); const source = sources[sourceIndex]
   const [fullFor, setFullFor] = useState(null)
-  const retryPosition = useRef(0)
-  useEffect(() => { retryPosition.current = 0; resumedRef.current = false; lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
+  const checkpoint = useRef(Number(resumePosition) || 0)
+  const lastPayload = useRef(null)
+  const [retry, setRetry] = useState(0)
+  const retryUsed = useRef(false)
+  const reports = useRef(Promise.resolve())
+  const report = (entry, failure) => {
+    if (!entry.priorityId || globalThis.navigator?.onLine === false) return
+    reports.current = reports.current.then(() => priority(token, content, entry.priorityId, failure, entry.provider_id))
+  }
+  useEffect(() => { lastSavedRef.current = -10; setShowNext(false) }, [item?.id, season, episode])
   const content = mediaType === 'tv' ? 'series:' + item.imdb_id + ':' + season + ':' + episode : 'movie:' + item.imdb_id
   const quick = fullFor !== content
   useEffect(() => { let alive = true; setSources([]); setSourceIndex(0); setStatus('Buscando fontes…'); const hint = priority(token, content); const params = new URLSearchParams({ imdb_id: item.imdb_id || '', type: mediaType === 'tv' ? 'series' : 'movie' }); if (mediaType === 'tv') { params.set('season', String(season)); params.set('episode', String(episode)) } if (quick) params.set('fast','1'); fetch(`${API}/get_vod_sources.php?${params}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`); return data }).then(async data => { if (!alive) return; const playable = (data?.streams || []).map(watchVodRoute).filter(Boolean); const identified = await Promise.all(playable.map(entry => identifyVod(entry).catch(() => entry)))
@@ -478,29 +490,64 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     // O elemento <video> é reutilizado entre episódios. Sem limpar a posição
     // anterior, alguns browsers iniciam a nova playlist perto do fim e o
     // episódio é marcado como concluído sem ter sido visto.
+    restoring.current = true
     try { video.pause(); video.removeAttribute('src'); video.load(); video.currentTime = 0 } catch {}
     const fail = reason => { console.error('[MyTV VOD] reprodução falhou', { reason, sourceIndex }); if (sourceIndex + 1 < sources.length) { setStatus('Trocando de fonte…'); setSourceIndex(value => value + 1) } else if (source.partial) {
       setStatus('Buscando outras fontes…')
       setFullFor(content)
-    } else setStatus('Não foi possível iniciar esta reprodução.') }; const ready = () => { setStatus(''); if (retryPosition.current > 0) {
-      try { video.currentTime = retryPosition.current } catch {}
-      retryPosition.current = 0
-      resumedRef.current = true
-    } else if (!resumedRef.current && Number(resumePosition) > 5) { const duration = Number(video.duration) || Infinity; const resume = Number(resumePosition); const target = Math.min(resume, Math.max(0, duration - 30)); if (Number.isFinite(target) && target > 0 && resume < duration * .92) { try { video.currentTime = target } catch {} } resumedRef.current = true } }
+    } else setStatus('Não foi possível iniciar esta reprodução.') }
     let failed = false
+    let readyToSeek = false
+    let target = checkpoint.current
+    let lastMovement = Date.now()
+    let previous = -1
+    const restore = () => {
+      if (failed || !readyToSeek || !restoring.current || video.readyState < 1) return
+      const duration = video.duration
+      if (Number.isFinite(duration) && duration > 0 && target >= duration) target = 0
+      if (target > 0 && Math.abs(video.currentTime - target) > 1.5) {
+        if (!video.seeking) {
+          try { video.currentTime = target } catch { /* retry after data arrives */ }
+        }
+        return
+      }
+      if (!video.seeking) {
+        restoring.current = false
+        lastMovement = Date.now()
+        checkpoint.current = video.currentTime
+        setStatus('')
+      }
+    }
+    const ready = () => { readyToSeek = true; restore() }
+    const seekEvents = ['loadeddata','canplay','seeked','durationchange','playing']
+    seekEvents.forEach(event => video.addEventListener(event, restore))
+    const remember = () => {
+      if (!restoring.current && !video.seeking && !video.ended && video.currentTime > 0) {
+        checkpoint.current = video.currentTime
+      }
+    }
+    video.addEventListener('timeupdate', remember)
     const retryProxy = source.directFrost && source.proxy_url && source.proxy_url !== source.url
     const failRoute = reason => {
       if (failed) return
+      remember()
+      save(false, true)
+      restoring.current = true
       failed = true
       if (retryProxy) {
-        retryPosition.current = video.currentTime || 0
         setStatus('Tentando a mesma fonte pelo proxy…')
         setSources(list => list.map(entry => entry === source
           ? { ...entry, directFrost: false, url: entry.proxy_url }
           : entry))
         return
       }
-      if (source.priorityId && globalThis.navigator?.onLine !== false) priority(token, content, source.priorityId, true)
+      if (!retryUsed.current && checkpoint.current > 0 && (reason === 'stalled' || reason?.type === 'networkError' || reason?.type === 'native-video-error')) {
+        retryUsed.current = true
+        setStatus('Reconectando…')
+        setRetry(n => n + 1)
+        return
+      }
+      report(source, true)
       fail(reason)
     }
     const detach = attachMyTVPlayer(video, source, false, ready, failRoute)
@@ -512,13 +559,38 @@ function VodPlayer({ item, mediaType, season = 0, episode = 0, token, onAmbientC
     }, retryProxy ? 10000 : 20000)
     const stop = firstFrame(video, () => {
       clearTimeout(startup)
-      if (!failed && source.priorityId) priority(token, content, source.priorityId)
+      if (!failed) report(source, false)
     })
-    return () => { failed = true; clearTimeout(startup); stop(); detach() }
-  }, [source?.url, source?.is_hls, sourceIndex, sources.length, token, content])
+    const watchdog = setInterval(() => {
+      if (failed) return
+      restore()
+      if (video.ended || document.hidden || globalThis.navigator?.onLine === false ||
+          (video.paused && !restoring.current) || (video.seeking && !restoring.current)) {
+        lastMovement = Date.now()
+        return
+      }
+      if (!restoring.current && video.currentTime !== previous) {
+        previous = video.currentTime
+        lastMovement = Date.now()
+      }
+      if (Date.now() - lastMovement > 12000) failRoute('stalled')
+    }, 1000)
+    return () => {
+      remember()
+      save(false, true, video)
+      restoring.current = true
+      failed = true
+      clearInterval(watchdog)
+      clearTimeout(startup)
+      seekEvents.forEach(event => video.removeEventListener(event, restore))
+      video.removeEventListener('timeupdate', remember)
+      stop()
+      detach()
+    }
+  }, [source, sourceIndex, sources.length, token, content, retry])
   useEffect(() => { const video = videoRef.current; const canvas = canvasRef.current; const context = canvas?.getContext('2d', { willReadFrequently: true }); if (!video || !canvas || !context) return; let frame = 0; let last = 0; const sample = now => { if (now - last > 800 && video.readyState >= 2 && video.videoWidth) { last = now; try { canvas.width = 16; canvas.height = 10; context.drawImage(video, 0, 0, 16, 10); const pixels = context.getImageData(0, 0, 16, 10).data; let r = 0, g = 0, b = 0, count = 0; for (let offset = 0; offset < pixels.length; offset += 16) { r += pixels[offset]; g += pixels[offset + 1]; b += pixels[offset + 2]; count += 1 } const color = `rgb(${Math.max(20, Math.round(r / count))},${Math.max(20, Math.round(g / count))},${Math.max(20, Math.round(b / count))})`; setAmbient(color); onAmbientChange?.(color) } catch {} } frame = requestAnimationFrame(sample) }; frame = requestAnimationFrame(sample); return () => cancelAnimationFrame(frame) }, [item?.id, season, episode, onAmbientChange])
-  const save = (completed = false, force = false) => { const video = videoRef.current; if (!video?.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 15_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
-  return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" />{!status && <ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} overlay />}<video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
+  const save = (completed = false, force = false, video = videoRef.current) => { if (restoring.current || !Number.isFinite(video?.duration) || !video.duration || (!completed && (video.ended || !video.currentTime))) return; const now = Date.now(); if (!force && now - lastSavedRef.current < 15_000) return; lastSavedRef.current = now; const payload = { position_seconds: completed ? video.duration : video.currentTime || 0, duration_seconds: video.duration, completed }; if (lastPayload.current?.completed || (lastPayload.current?.position_seconds === payload.position_seconds && !completed)) return; lastPayload.current = payload; progressQueueRef.current = progressQueueRef.current.catch(() => {}).then(() => onProgress?.(payload)) }; const subscribeAvailability = async () => { setAlertState('Ativando alerta…'); try { const response = await fetch(`${API}/watch_availability_alerts.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'subscribe', media_type: mediaType, tmdb_id: item.id, imdb_id: item.imdb_id || '', season_number: season, episode_number: episode, title: mediaTitle(item), poster_url: item.poster_url || item.poster_path || '' }) }); const data = await response.json().catch(() => null); if (!response.ok) throw new Error(data?.message || 'Não foi possível ativar o alerta.'); setAlertState(data?.message || 'Alerta ativado.'); } catch (error) { setAlertState(error.message || 'Não foi possível ativar o alerta.'); } }
+  return <section className="vod-stage" style={{ '--video-ambient': ambient }}><div className="vod-ambient" /><div className="watch-player"><canvas ref={canvasRef} className="ambient-sampler" aria-hidden="true" />{!status && <ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} overlay />}<video ref={videoRef} controls playsInline onTimeUpdate={event => { const video = event.currentTarget; const remaining = Number(video.duration) - Number(video.currentTime); if (nextEpisode && video.currentTime > 10 && Number.isFinite(remaining) && remaining <= 30) setShowNext(true); save(false) }} onPause={() => save(false, true)} onSeeked={() => save(false, true)} onEnded={() => save(true, true)} /><button type="button" className="player-fullscreen" onClick={() => requestPlayerFullscreen(videoRef.current)} aria-label="Tela cheia" title="Tela cheia"><FullscreenIcon /></button>{status && <div className="watch-player-state">{status.includes('Nenhuma') || status.includes('Não foi possível iniciar') ? <div className="player-failure"><h3>{status}</h3><p>Você pode receber um alerta quando este título voltar a estar disponível.</p><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><button onClick={subscribeAvailability} disabled={alertState === 'Ativando alerta…'}>{alertState || '♧ Avisar quando estiver disponível'}</button></div> : <div className="player-spinner" aria-label="Carregando reprodução" />}</div>}</div><div className="vod-controls"><ReportButton token={token} kind={mediaType === 'tv' ? 'Série' : 'Filme'} title={mediaTitle(item) + (mediaType === 'tv' ? ' · T' + season + ' E' + episode : '')} source={source} /><div><b>{mediaType === 'tv' ? `T${season} · E${episode}` : 'Filme'}</b><small>Reprodução em andamento</small></div>{showNext && nextEpisode && <button type="button" className="vod-next-episode" onClick={() => { save(true, true); onNextEpisode?.() }}>Próximo episódio · T{nextEpisode.season_number} E{nextEpisode.episode_number} <PlayIcon /></button>}{sources.length > 1 && <button onClick={() => { setStatus('Trocando de fonte…'); save(false, true); setSourceIndex(index => (index + 1) % sources.length) }}>Trocar fonte</button>}<span>Legendas e áudio são disponibilizados pela fonte selecionada.</span></div></section>
 }
 
 const titleKey = item => mediaKind(item) + ':' + item.id
@@ -617,7 +689,14 @@ export function MediaWorkspace({ account, token, logout, catalog, type, section,
     setSelected(value)
     window.scrollTo(0,0)
   }
-  useEffect(() => { const controller = new AbortController(); fetch(`${API}/watch_media_state.php`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal }).then(response => response.ok ? response.json() : null).then(data => { const saved = data?.state || data; if (data?.success) setState({ favorites: saved.favorites || [], progress: saved.progress || [] }) }).catch(() => {}); return () => controller.abort() }, [token])
+  const [historyReady, setHistoryReady] = useState(false)
+  const [historyAttempt, retryHistory] = useState(0)
+  useEffect(() => { let active = true; setHistoryReady(false); const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 8000); fetch(`${API}/watch_media_state.php`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal }).then(response => response.ok ? response.json() : null).then(data => { const saved = data?.state || data; if (!active) return
+    if (!data?.success) throw new Error('history unavailable')
+    setState({ favorites: saved.favorites || [], progress: saved.progress || [] })
+    setHistoryReady(true)
+  }).catch(() => { if (active) setHistoryReady(null) }).finally(() => clearTimeout(timeout))
+  return () => { active = false; clearTimeout(timeout); controller.abort() } }, [token, historyAttempt])
   useEffect(() => { if (!selected?.id) return; const kind = mediaKind(selected); const controller = new AbortController(); const isNewTitle = loadedMediaId.current !== selected.id; if (isNewTitle) { setDetails(null); setLogo(''); setPlaying(null); setAmbient('transparent') } else if (kind === 'tv') setEpisodesLoading(true); const query = `id=${encodeURIComponent(selected.id)}&type=${kind}${kind === 'tv' ? `&season_number=${encodeURIComponent(season)}` : ''}`; Promise.all([fetch(`${API}/get_media_details.php?${query}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null), fetch(`${API}/get_imdb_rating.php?id=${encodeURIComponent(selected.id)}&type=${kind}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null), fetch(`${API}/get_media_logo.php?id=${encodeURIComponent(selected.id)}&type=${kind}`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)]).then(([info, rating, logoData]) => { if (!controller.signal.aborted) { if (info?.item) { setDetails(info); loadedMediaId.current = selected.id } setRatings(rating?.ratings || {}); setLogo(logoData?.logo_url || ''); setEpisodesLoading(false) } }).catch(() => { if (!controller.signal.aborted) setEpisodesLoading(false) }); return () => controller.abort() }, [selected?.id, selected?.media_type, season])
   const kind = selected ? mediaKind(selected) : type === 'series' ? 'tv' : 'movie'; const item = details?.item || selected; const title = mediaTitle(item); const cardMeta = { title, poster_url: item?.poster_thumb_url || item?.poster_url || '', backdrop_url: item?.backdrop_large_url || item?.backdrop_url || '' }; const progressFor = (seasonNumber = 0, episodeNumber = 0) => state.progress.find(row => mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number) === mediaProgressKey(kind, item?.id, seasonNumber, episodeNumber)); const favorite = state.favorites.some(row => row.media_type === kind && Number(row.tmdb_id) === Number(item?.id)); const setFavorite = async () => { const value = !favorite; setState(current => ({ ...current, favorites: value ? [{ media_type: kind, tmdb_id: item.id, ...cardMeta }, ...current.favorites] : current.favorites.filter(row => !(row.media_type === kind && Number(row.tmdb_id) === Number(item.id))) })); try { await fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'favorite', media_type: kind, tmdb_id: item.id, favorite: value, ...cardMeta }) }) } catch {} }; const saveProgress = async values => { const row = { media_type: kind, tmdb_id: item.id, season_number: playing?.season || 0, episode_number: playing?.episode || 0, ...cardMeta, ...values, ...(values.completed && nextEpisode ? {next_season: Number(nextEpisode.season_number || season), next_episode: Number(nextEpisode.episode_number)} : {}), completed_at: values.completed ? new Date().toISOString() : null, updated_at: new Date().toISOString() }; setState(current => ({ ...current, progress: [...(row.next_episode ? [{...row, season_number: row.next_season, episode_number: row.next_episode, completed: false, completed_at: null, position_seconds: 0, duration_seconds: 0}] : []), row, ...current.progress.filter(itemState => mediaProgressKey(itemState.media_type, itemState.tmdb_id, itemState.season_number, itemState.episode_number) !== mediaProgressKey(row.media_type, row.tmdb_id, row.season_number, row.episode_number))] })); try { await fetch(`${API}/watch_media_state.php`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'progress', ...row }) }) } catch {} }
   const open = (seasonNumber = 0, episodeNumber = 0) => setPlaying({ season: seasonNumber, episode: episodeNumber }); const resume = kind === 'tv' ? (Number(latest?.season_number) === season ? latest : null) : progressFor(); const backdrop = item?.backdrop_large_url || item?.backdrop_url || selected?.backdrop_url || hero?.backdrop_url || ''
@@ -654,7 +733,7 @@ export function MediaWorkspace({ account, token, logout, catalog, type, section,
         .sort((a,b)=>a.episode_number-b.episode_number)[0] || (nextSeason ? {season_number: nextSeason, episode_number: 1} : null)
     : null
   const meta = [String(item.release_date || item.first_air_date || '').slice(0, 4), kind === 'tv' && item.number_of_seasons ? `${item.number_of_seasons} temporadas` : '', mediaDuration(item.runtime)].filter(Boolean).join(' • ')
-  return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={backdrop}><section className="media-details-page" style={{ '--video-ambient': ambient }}><button className="media-back" onClick={() => { setSelected(null); setPlaying(null) }}>← Voltar</button><header className="media-details-hero">{logo ? <img src={logo} alt={title} /> : <h2>{title}</h2>}<div className="media-meta">{meta}{item.certification && <b>{item.certification}</b>}</div><div className="media-ratings">{(ratings.imdb || item.imdb_rating || item.vote_average) && <strong>IMDb {Number(ratings.imdb || item.imdb_rating || item.vote_average).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</strong>}{ratings.metacritic != null && <strong className="metacritic">Metacritic {Math.round(ratings.metacritic)}</strong>}</div><p>{item.overview || 'Sinopse indisponível.'}</p><div className="media-actions"><button className="media-play" onClick={() => open(kind === 'tv' ? primarySeason : 0, kind === 'tv' ? primaryEpisode : 0)}><svg className="details-play-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 4.8a1.8 1.8 0 0 1 2.72-1.55l12.1 7.2a1.8 1.8 0 0 1 0 3.1l-12.1 7.2A1.8 1.8 0 0 1 5 19.2Z"/></svg>{resume ? 'Continuar assistindo' : 'Assistir'}</button><button className={favorite ? 'media-favorite active' : 'media-favorite'} onClick={setFavorite}><Heart filled={favorite} />{favorite ? 'Favoritado' : 'Favoritar'}</button></div></header>{playing && <VodPlayer item={item} mediaType={kind} season={playing.season} episode={playing.episode} token={token} onAmbientChange={setAmbient} onProgress={saveProgress} resumePosition={progressFor(playing.season, playing.episode)?.position_seconds || 0} nextEpisode={nextEpisode} onNextEpisode={() => { if (nextEpisode) { const target = Number(nextEpisode.season_number || season); setSeason(target); open(target, Number(nextEpisode.episode_number)) } }} />}<div className="media-details-content">{kind === 'tv' && <section><h3>Temporadas</h3><div className="season-tabs">{(item.seasons || []).filter(entry => Number(entry.season_number) > 0).map(entry => <button className={Number(entry.season_number) === season ? 'active' : ''} key={entry.season_number} onClick={() => setSeason(Number(entry.season_number))}>T{entry.season_number}</button>)}</div><h3>Episódios</h3><div className="episode-list">{displayEpisodes.map(entry => { const seen = progressFor(entry.season_number || season, entry.episode_number); const ratio = seen?.duration_seconds ? Math.min(100, Number(seen.position_seconds) / Number(seen.duration_seconds) * 100) : 0; const watched = Boolean(seen?.completed_at || seen?.completed === true || ratio >= 100); return <button disabled={episodesLoading} className={watched ? 'completed' : ''} key={entry.episode_number} onClick={() => open(Number(entry.season_number || season), Number(entry.episode_number))}>{entry.still_url && <img src={entry.still_url} alt="" />}<span><b>T{entry.season_number || season} E{entry.episode_number} · {entry.name || 'Episódio'}</b><small>{entry.overview || entry.air_date || ''}</small>{watched ? <strong className="episode-watched">ASSISTIDO</strong> : ratio > 0 && <i><u style={{ width: `${ratio}%` }} /></i>}</span></button> })}</div></section>}<section><h3>Elenco</h3><div className="cast-list">{(item.cast || []).map(person => <article key={`${person.name}-${person.character}`}><img src={person.profile_url || person.profile_path || ''} alt="" /><b>{person.name}</b><small>{person.character}</small></article>)}</div></section><section className="media-info"><h3>Informações</h3><p>{(item.genres || []).map(entry => entry.name).join(' • ')}</p>{item.original_title && item.original_title !== title && <p>Título original: {item.original_title}</p>}<p>{item.imdb_id ? `IMDb: ${item.imdb_id}` : 'Metadados: TMDB'}</p><p>Legendas, áudio e qualidade dependem da fonte selecionada no player.</p></section>{type !== 'kids' && (item.similar_titles || []).length > 0 && <section><h3>Títulos semelhantes</h3><div className="media-related">{item.similar_titles.map(entry => <MediaCard item={entry} key={entry.id} onOpen={chooseTitle} />)}</div></section>}</div></section></TizenShell>
+  return <TizenShell account={account} section={section} setSection={setSection} logout={logout} backdrop={backdrop}><section className="media-details-page" style={{ '--video-ambient': ambient }}><button className="media-back" onClick={() => { setSelected(null); setPlaying(null) }}>← Voltar</button><header className="media-details-hero">{logo ? <img src={logo} alt={title} /> : <h2>{title}</h2>}<div className="media-meta">{meta}{item.certification && <b>{item.certification}</b>}</div><div className="media-ratings">{(ratings.imdb || item.imdb_rating || item.vote_average) && <strong>IMDb {Number(ratings.imdb || item.imdb_rating || item.vote_average).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</strong>}{ratings.metacritic != null && <strong className="metacritic">Metacritic {Math.round(ratings.metacritic)}</strong>}</div><p>{item.overview || 'Sinopse indisponível.'}</p><div className="media-actions"><button className="media-play" onClick={() => open(kind === 'tv' ? primarySeason : 0, kind === 'tv' ? primaryEpisode : 0)}><svg className="details-play-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 4.8a1.8 1.8 0 0 1 2.72-1.55l12.1 7.2a1.8 1.8 0 0 1 0 3.1l-12.1 7.2A1.8 1.8 0 0 1 5 19.2Z"/></svg>{resume ? 'Continuar assistindo' : 'Assistir'}</button><button className={favorite ? 'media-favorite active' : 'media-favorite'} onClick={setFavorite}><Heart filled={favorite} />{favorite ? 'Favoritado' : 'Favoritar'}</button></div></header>{playing && historyReady === false && <p role="status">Carregando progresso…</p>}{playing && historyReady === null && <button type="button" onClick={() => retryHistory(n => n + 1)}>Não foi possível carregar o progresso. Tentar novamente</button>}{playing && historyReady && <VodPlayer key={mediaProgressKey(kind,item.id,playing.season,playing.episode)} item={item} mediaType={kind} season={playing.season} episode={playing.episode} token={token} onAmbientChange={setAmbient} onProgress={saveProgress} resumePosition={progressFor(playing.season, playing.episode)?.completed_at ? 0 : progressFor(playing.season, playing.episode)?.position_seconds || 0} nextEpisode={nextEpisode} onNextEpisode={() => { if (nextEpisode) { const target = Number(nextEpisode.season_number || season); setSeason(target); open(target, Number(nextEpisode.episode_number)) } }} />}<div className="media-details-content">{kind === 'tv' && <section><h3>Temporadas</h3><div className="season-tabs">{(item.seasons || []).filter(entry => Number(entry.season_number) > 0).map(entry => <button className={Number(entry.season_number) === season ? 'active' : ''} key={entry.season_number} onClick={() => setSeason(Number(entry.season_number))}>T{entry.season_number}</button>)}</div><h3>Episódios</h3><div className="episode-list">{displayEpisodes.map(entry => { const seen = progressFor(entry.season_number || season, entry.episode_number); const ratio = seen?.duration_seconds ? Math.min(100, Number(seen.position_seconds) / Number(seen.duration_seconds) * 100) : 0; const watched = Boolean(seen?.completed_at || seen?.completed === true || ratio >= 100); return <button disabled={episodesLoading} className={watched ? 'completed' : ''} key={entry.episode_number} onClick={() => open(Number(entry.season_number || season), Number(entry.episode_number))}>{entry.still_url && <img src={entry.still_url} alt="" />}<span><b>T{entry.season_number || season} E{entry.episode_number} · {entry.name || 'Episódio'}</b><small>{entry.overview || entry.air_date || ''}</small>{watched ? <strong className="episode-watched">ASSISTIDO</strong> : ratio > 0 && <i><u style={{ width: `${ratio}%` }} /></i>}</span></button> })}</div></section>}<section><h3>Elenco</h3><div className="cast-list">{(item.cast || []).map(person => <article key={`${person.name}-${person.character}`}><img src={person.profile_url || person.profile_path || ''} alt="" /><b>{person.name}</b><small>{person.character}</small></article>)}</div></section><section className="media-info"><h3>Informações</h3><p>{(item.genres || []).map(entry => entry.name).join(' • ')}</p>{item.original_title && item.original_title !== title && <p>Título original: {item.original_title}</p>}<p>{item.imdb_id ? `IMDb: ${item.imdb_id}` : 'Metadados: TMDB'}</p><p>Legendas, áudio e qualidade dependem da fonte selecionada no player.</p></section>{type !== 'kids' && (item.similar_titles || []).length > 0 && <section><h3>Títulos semelhantes</h3><div className="media-related">{item.similar_titles.map(entry => <MediaCard item={entry} key={entry.id} onOpen={chooseTitle} />)}</div></section>}</div></section></TizenShell>
 }
 
 export function SearchWorkspace({ account, logout, channels, sports, suggestionCatalog, section, setSection, onOpenChannel, onOpenMedia, onOpenSport }) {
