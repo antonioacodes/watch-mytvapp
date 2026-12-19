@@ -59,3 +59,20 @@
 .tizen-sport-card main figure b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tizen-sport-card .team-score{display:inline-block;color:#44dfff;font-size:1.22rem;line-height:1;font-weight:900;flex:0 0 auto}
 .tizen-sport-card .sports-card-date{display:block!important;width:100%;padding-top:7px;text-align:center;color:#c3d3dc!important;font-weight:700;line-height:1.15;white-space:nowrap}
+
+/* Playback actions and keyboard navigation */
+.playback-report input[type=radio] { accent-color:#3ddeff }
+.playback-report label { border:1px solid #ffffff30; border-radius:8px; margin-block:6px }
+.playback-report label:has(:checked) { background:#124954; border-color:#3ddeff }
+.vod-stage .watch-player-state { overflow:auto; padding:16px; pointer-events:auto }
+.vod-stage .player-failure { max-width:min(420px,100%); align-self:safe center }
+.vod-stage .player-failure details { width:100%; min-width:0 }
+.vod-stage .player-failure code { display:block; margin-top:10px; color:#c2d8e1; overflow-wrap:anywhere }
+.vod-stage .player-failure summary, .vod-stage .player-failure button, .vod-stage .vod-controls button, .playback-report button {
+  border-radius:8px; background:#101d27; color:#ecfaff; border:1px solid #ffffff45;
+  padding:10px 14px; font-weight:600; cursor:pointer
+}
+.vod-stage .player-failure summary { display:inline-block; color:#3ddeff }
+.vod-stage button:focus-visible, .vod-stage summary:focus-visible, .playback-report button:focus-visible, .playback-report label:focus-within {
+  outline:2px solid #3ddeff; outline-offset:2px
+}
